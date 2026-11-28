@@ -39,6 +39,9 @@ pub fn save_config(app: AppHandle, state: State<'_, AppState>, config: AppConfig
 
     config.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
     let previous = std::mem::replace(&mut *state.config.lock().map_err(|e| e.to_string())?, config.clone());
+    if previous.debug_log != config.debug_log {
+        larafim_core::logging::set_debug(config.debug_log);
+    }
     // Domínio ou porta mudaram: rotas, gateway e hosts acompanham.
     if previous.tld != config.tld || previous.http_port != config.http_port || previous.roots != config.roots {
         crate::server::after_change(&app, previous.tld != config.tld);

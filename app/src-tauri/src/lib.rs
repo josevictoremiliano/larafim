@@ -5,6 +5,7 @@
 //! ícone da bandeja e recria a janela quando a pessoa pede.
 
 mod commands;
+mod diagnostics;
 mod node;
 mod php;
 mod projects;
@@ -58,6 +59,9 @@ pub fn run() {
         tracing::error!("configuração ilegível, usando padrão: {e}");
         AppConfig::default()
     });
+    if config.debug_log {
+        larafim_core::logging::set_debug(true);
+    }
     // Idioma: o da configuração, ou o escolhido no instalador, ou o do Windows.
     let (language, decided_now) = language::resolve(config.language.as_deref());
     larafim_core::i18n::set_language(&language);
@@ -202,6 +206,10 @@ pub fn run() {
             tools::laravel_kits,
             tools::laravel_create,
             tools::laravel_cancel,
+            diagnostics::diagnostics,
+            diagnostics::open_logs_folder,
+            diagnostics::open_latest_log,
+            diagnostics::diagnostics_report,
             services::suggest_own_port,
             services::own_start,
             services::own_stop,

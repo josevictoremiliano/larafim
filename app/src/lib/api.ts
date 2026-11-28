@@ -16,6 +16,7 @@ export interface AppConfig {
   start_with_windows: boolean;
   keep_in_tray: boolean;
   check_updates: boolean;
+  debug_log: boolean;
   onboarding_done: boolean;
   default_php?: string | null;
   db_version?: string | null;
@@ -30,7 +31,7 @@ export interface AppInfo {
 
 export type ProjectKind = "laravel" | "php" | "node";
 
-export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "about";
+export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "diagnostics" | "about";
 
 /** `false` quando a interface roda num navegador comum (`npm run dev`). */
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -52,6 +53,7 @@ export let mockConfig: AppConfig = {
   start_with_windows: false,
   keep_in_tray: true,
   check_updates: true,
+  debug_log: false,
   onboarding_done: false,
 };
 

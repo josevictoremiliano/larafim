@@ -11,6 +11,7 @@
   import PhpSection from "./PhpSection.svelte";
   import ServicesSection from "./ServicesSection.svelte";
   import AboutSection from "./AboutSection.svelte";
+  import DiagnosticsSection from "./DiagnosticsSection.svelte";
   import { updates } from "../lib/updates";
   import TerminalSection from "./TerminalSection.svelte";
   import HttpsSettings from "./HttpsSettings.svelte";
@@ -24,6 +25,7 @@
     { id: "terminal", label: "Terminal", icon: "terminal" },
     { id: "node", label: "Node.js", icon: "package" },
     { id: "services", label: t("Serviços"), icon: "database" },
+    { id: "diagnostics", label: t("Diagnóstico"), icon: "bug" },
     { id: "about", label: t("Sobre"), icon: "info" },
   ]);
 
@@ -31,7 +33,7 @@
     (window as { __LARAFIM_SECTION__?: string }).__LARAFIM_SECTION__ ??
     new URLSearchParams(location.search).get("section") ??
     "general";
-  let section = $state<SettingsSection>(["general", "folders", "network", "php", "terminal", "node", "services", "about"].includes(initial) ? (initial as SettingsSection) : "general");
+  let section = $state<SettingsSection>(["general", "folders", "network", "php", "terminal", "node", "services", "diagnostics", "about"].includes(initial) ? (initial as SettingsSection) : "general");
   onEvent<SettingsSection>("settings:navigate", (s) => (section = s));
 
   // Versão nova do Larafim: bolinha no item "Sobre".
@@ -223,6 +225,8 @@
         <NodeSection />
       {:else if section === "services"}
         <ServicesSection />
+      {:else if section === "diagnostics"}
+        <DiagnosticsSection />
       {:else if section === "about"}
         <AboutSection />
       {/if}

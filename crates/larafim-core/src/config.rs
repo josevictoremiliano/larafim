@@ -35,6 +35,8 @@ pub struct AppConfig {
     pub keep_in_tray: bool,
     /// Procura versões novas do Larafim no GitHub (ao abrir e a cada 6 horas).
     pub check_updates: bool,
+    /// Logs detalhados (nível debug) para investigar um problema.
+    pub debug_log: bool,
     pub onboarding_done: bool,
     /// Minor do PHP usado no terminal fora de projetos ("8.4"). Vazio = mais novo instalado.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +140,7 @@ impl Default for AppConfig {
             start_with_windows: false,
             keep_in_tray: true,
             check_updates: true,
+            debug_log: false,
             onboarding_done: false,
             default_php: None,
             db_version: None,

@@ -186,6 +186,15 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   caracteres de controle são recusados, e o Composer só aceita uma lista fechada (`install`,
   `dump-autoload`).
 
+### Logs e relatório de suporte
+
+- Os logs ficam só no PC (`%LOCALAPPDATA%\Larafim\logs`, os últimos 7 dias) e nunca são enviados
+  pelo Larafim. Segredos (senhas, tokens, chaves) não vão para o log.
+- O **relatório para suporte** ([`logging::redact`](../crates/larafim-core/src/logging.rs)) troca a
+  pasta do usuário por `%USERPROFILE%` (com `\`, `/` e `\\`, sem diferenciar maiúsculas) e o nome de
+  usuário por `<usuário>` antes de ir para a área de transferência. A pessoa vê o texto antes de copiar
+  e é ela quem cola onde quiser. Nomes de projetos e pastas fora do perfil continuam no texto.
+
 ## Testes
 
 `cargo test --workspace` roda todos. Os de segurança:

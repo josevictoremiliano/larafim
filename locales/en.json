@@ -839,5 +839,22 @@
   "configure seu nome e e-mail no Git (git config --global user.name e user.email) ou desligue a opção Git": "set your name and email in Git (git config --global user.name and user.email) or turn off the Git option",
   "O projeto foi criado, mas uma etapa extra (Git, Pest ou Boost) falhou. Veja os detalhes.": "The project was created, but an extra step (Git, Pest or Boost) failed. See the details.",
   "O projeto foi criado, mas as etapas extras foram interrompidas.": "The project was created, but the extra steps were interrupted.",
-  "Opções": "Options"
+  "Opções": "Options",
+  "Logs do Larafim": "Larafim logs",
+  "Abrir o de hoje": "Open today’s",
+  "Modo de depuração": "Debug mode",
+  "Definido pela variável LARAFIM_LOG: o interruptor não muda nada enquanto ela existir.": "Set by the LARAFIM_LOG variable: the switch does nothing while it exists.",
+  "Grava detalhes extras para investigar um problema. Vale na hora, sem reiniciar; deixe desligado no dia a dia.": "Records extra details to investigate a problem. Takes effect right away, no restart; leave it off day to day.",
+  "Relatório para suporte": "Support report",
+  "Versão do Larafim e do Windows, runtimes instalados e as últimas 200 linhas do log. Sua pasta de usuário e seu nome saem trocados por %USERPROFILE% e <usuário>.": "Larafim and Windows versions, installed runtimes and the last 200 log lines. Your user folder and name are replaced with %USERPROFILE% and <usuário>.",
+  "Esconder": "Hide",
+  "Ver": "View",
+  "Copiado": "Copied",
+  "Gerando…": "Generating…",
+  "Abrir uma issue no GitHub": "Open an issue on GitHub",
+  "Conte o que aconteceu e cole o relatório. Ative o modo de depuração e repita o problema antes, se puder.": "Describe what happened and paste the report. If you can, turn on debug mode and repeat the problem first.",
+  "{n} arquivo": "{n} file",
+  "{n} arquivos": "{n} files",
+  "Diagnóstico": "Diagnostics",
+  "ainda não há logs": "there are no logs yet"
 }

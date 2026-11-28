@@ -44,6 +44,17 @@ segurar algum, libere a pasta `%LOCALAPPDATA%\Larafim\runtimes` ou baixe de novo
 
 ### Onde estão os logs do Larafim?
 
-`%LOCALAPPDATA%\Larafim\logs`. Para mais detalhes, abra o Larafim com `$env:LARAFIM_LOG = "debug"`.
-Ao abrir uma issue, anexe o trecho relevante (confira antes se não há caminhos ou nomes que você
-prefira não publicar).
+Em *Configurações › Diagnóstico*: **Abrir o de hoje** abre o log do dia e **Abrir pasta** abre
+`%LOCALAPPDATA%\Larafim\logs` (um arquivo por dia; ficam os últimos 7).
+
+Para reportar um problema:
+
+1. Ligue o **Modo de depuração** (vale na hora, sem reiniciar) e repita o problema.
+2. Em **Relatório para suporte**, clique em **Ver** para conferir o texto e em **Copiar**. O relatório
+   traz a versão do Larafim e do Windows, os runtimes instalados e as últimas 200 linhas do log; a sua
+   pasta de usuário vira `%USERPROFILE%` e o seu nome de usuário vira `<usuário>`.
+3. Em **Abrir uma issue no GitHub**, conte o que aconteceu e cole o relatório.
+4. Desligue o modo de depuração depois.
+
+A variável `LARAFIM_LOG` (ex.: `$env:LARAFIM_LOG = "trace"`), se definida, manda no nível dos logs e
+o interruptor fica desativado.

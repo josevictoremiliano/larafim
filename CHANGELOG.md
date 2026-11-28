@@ -18,6 +18,13 @@ As versões do Larafim e o que mudou em cada uma. O instalador de cada versão f
   Boost para assistentes de IA e repositório Git com um commit por etapa. As escolhas ficam lembradas.
 - Botão **Cancelar** durante a criação.
 
+### Diagnóstico
+
+- Nova seção **Configurações › Diagnóstico**: abre os logs do Larafim (o de hoje ou a pasta), liga o
+  **modo de depuração** sem reiniciar e gera um **relatório para suporte** (versões, runtimes e as
+  últimas linhas do log, sem a sua pasta nem o seu nome de usuário) para colar numa issue.
+- Os logs antigos de antes do nome Larafim (`sentinel.*.log`) são apagados.
+
 ## v0.1.5
 
 ### Correções
