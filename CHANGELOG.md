@@ -3,6 +3,21 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## Não publicado
+
+### Novo projeto Laravel
+
+- **Sempre o Laravel mais novo.** Saem os modelos do Laravel 12: só o Laravel usa o último release e os
+  starter kits vêm do branch atual (como o `laravel new` e o Herd). Entra o starter kit **Svelte** e a
+  opção **Times** nos kits.
+- **Tela nova:** escolha do kit em cartões e, durante a criação, porcentagem e lista de etapas no lugar
+  do log rolando. O log continua em **Detalhes**.
+- **Menos falhas no Windows:** se o Composer falhar no meio (ex.: *Permission denied* com o antivírus
+  segurando um zip), o Larafim tenta de novo de onde parou. Se não der, explica a causa provável.
+- **Pest, Laravel Boost e Git** como no `laravel new`: Pest no lugar do PHPUnit (testes convertidos),
+  Boost para assistentes de IA e repositório Git com um commit por etapa. As escolhas ficam lembradas.
+- Botão **Cancelar** durante a criação.
+
 ## v0.1.5
 
 ### Correções

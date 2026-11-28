@@ -174,7 +174,12 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   `cmd.exe` só os processos supervisionados: o comando do Node do projeto, os workers, o Mailpit, o
   RustFS e o `composer create-project`. Fora o comando do Node, que é do próprio projeto, todos são
   textos fixos montados pelo Larafim, com caminhos entre aspas. O nome do projeto no
-  `create-project` só aceita letras, números, `-` e `_`.
+  `create-project` só aceita letras, números, `-` e `_`, e o pacote vem de uma lista fixa no código
+  (`LARAVEL_KITS`). A nova tentativa automática e as etapas extras (Git, Pest, Boost) também são texto
+  fixo e rodam na pasta que o próprio Larafim acabou de criar. O único valor de fora nelas é o branch
+  padrão do Git do usuário, que só passa se tiver letras, números e `._/-` (senão vira `main`). Os
+  ajustes de arquivo (CI do Pest, `composer.json` do Boost) são feitos pelo Rust, sem shell e sem seguir
+  links.
 - As **ações rápidas** do painel ([`artisan.rs`](../crates/larafim-core/src/artisan.rs)) rodam o
   `php.exe` direto, com cada argumento separado (sem shell): `&`, `|` e `%VAR%` digitados viram texto
   de um argumento. O nome do comando do artisan não pode começar com `-`, quebras de linha e

@@ -31,20 +31,18 @@ export interface XdebugInfo {
 }
 
 export type Worker = "queue" | "schedule" | "reverb";
-export type Kit = "none" | "react" | "vue" | "livewire";
+export type Kit = "none" | "react" | "vue" | "svelte" | "livewire";
 
-/** Modelo do "Novo Laravel" (a lista vem do Rust). */
-export interface LaravelTemplate {
-  id: string;
-  laravel: string;
-  kit: Kit;
-  /** "React 19"; vazio no "só Laravel". */
+/** Starter kit do "Novo Laravel" (a lista vem do Rust; sempre o Laravel mais novo). */
+export interface LaravelKit {
+  id: Kit;
+  /** "React"; vazio no "só Laravel". */
   label: string;
   package: string;
+  /** Tem a variante com times. */
+  teams: boolean;
   php_min: string;
   php_max: string;
-  /** Starter kit de um branch em desenvolvimento (dev-main). */
-  preview: boolean;
 }
 
 /** "8.3" → 803, para comparar minors. */
@@ -53,7 +51,7 @@ export const minorNum = (v: string) => {
   return Number.isInteger(a) && Number.isInteger(b) ? a * 100 + b : NaN;
 };
 
-export const templateAccepts = (t: LaravelTemplate, php: string) =>
+export const kitAccepts = (t: LaravelKit, php: string) =>
   minorNum(t.php_min) <= minorNum(php) && minorNum(php) <= minorNum(t.php_max);
 
 export interface ReverbPreview {
@@ -75,8 +73,12 @@ export interface NewLaravel {
   name: string;
   root: string;
   php: string;
-  /** Id de um `LaravelTemplate`. */
-  template: string;
+  kit: Kit;
+  teams: boolean;
+  /** Etapas extras, como no `laravel new`. */
+  git: boolean;
+  pest: boolean;
+  boost: boolean;
   database: "sqlite" | "mariadb";
 }
 
@@ -85,6 +87,8 @@ export interface Created {
   path: string;
   ok: boolean;
   error: string | null;
+  /** Criado, mas uma etapa extra (Git, Pest, Boost) falhou. */
+  warning: string | null;
 }
 
 export const workerKey = (path: string, w: Worker) => `${path.toLowerCase()}|${w}`;
@@ -175,28 +179,42 @@ const mock = {
     };
     return { ok: true, output: out[command] ?? `${tool} ${command}: ok`, millis: 700 };
   },
-  laravelTemplates: async (): Promise<LaravelTemplate[]> => {
-    const tpl = (id: string, laravel: string, kit: Kit, label: string, version: string, php_min: string, preview = false) => ({
-      id, laravel, kit, label, package: `laravel/${kit === "none" ? "laravel" : `${kit}-starter-kit`}:${version}`, php_min, php_max: "8.5", preview,
+  laravelKits: async (): Promise<LaravelKit[]> => {
+    const kit = (id: Kit, label: string) => ({
+      id, label, package: id === "none" ? "laravel/laravel" : `laravel/${id}-starter-kit:dev-main`, teams: id !== "none", php_min: "8.3", php_max: "8.5",
     });
-    return [
-      tpl("13", "13", "none", "", "^13.0", "8.3"),
-      tpl("13-react", "13", "react", "React 19", "dev-main", "8.3", true),
-      tpl("13-vue", "13", "vue", "Vue 3.5", "dev-main", "8.3", true),
-      tpl("13-livewire", "13", "livewire", "Livewire 4", "dev-main", "8.3", true),
-      tpl("12", "12", "none", "", "^12.0", "8.2"),
-      tpl("12-react", "12", "react", "React 19", "^1.0", "8.2"),
-      tpl("12-vue", "12", "vue", "Vue 3.5", "^1.0", "8.2"),
-      tpl("12-livewire", "12", "livewire", "Livewire 3", "^1.0", "8.2"),
-    ];
+    return [kit("none", ""), kit("react", "React"), kit("vue", "Vue"), kit("svelte", "Svelte"), kit("livewire", "Livewire")];
   },
   laravelCreate: async (input: NewLaravel) => {
+    // Simula a saída real (Composer + npm) para ver o progresso no navegador.
     const key = `create:d:\\www\\${input.name}`;
-    const lines = ["Creating a \"laravel/laravel\" project at \"./" + input.name + "\"", "Installing dependencies", "  - Installing laravel/framework (v12.40.1)", "Application key set successfully."];
-    lines.forEach((line, i) => setTimeout(() => mockEmit("node:log", { key, line }), 300 * (i + 1)));
-    setTimeout(() => mockEmit("laravel:created", { key, path: `D:\\www\\${input.name}`, ok: true, error: null }), 1600);
+    const pkgs = ["laravel/framework", "symfony/console", "symfony/mime", "nesbot/carbon", "guzzlehttp/guzzle", "laravel/tinker", "pestphp/pest"];
+    const lines = [
+      "@@larafim:composer",
+      `Creating a "laravel/laravel" project at "./${input.name}"`,
+      "Installing laravel/laravel (v13.11.0)",
+      "Loading composer repositories with package information",
+      "Updating dependencies",
+      `Package operations: ${pkgs.length} installs, 0 updates, 0 removals`,
+      ...pkgs.map((p) => `  - Downloading ${p}`),
+      ...pkgs.map((p) => `  - Installing ${p}: Extracting archive`),
+      "Generating optimized autoload files",
+      "> @php artisan key:generate --ansi",
+      "   INFO  Application key set successfully.",
+      "> @php artisan migrate --graceful --ansi",
+      "   INFO  Running migrations.",
+      ...(input.kit === "none" ? [] : ["@@larafim:npm", "added 263 packages in 21s", "@@larafim:build", "vite v7.1.0 building for production...", "✓ 1712 modules transformed.", "✓ built in 6.12s"]),
+      ...(input.git ? ["@@larafim:git"] : []),
+      ...(input.pest ? ["@@larafim:pest", "Package operations: 31 installs, 0 updates, 1 removal", "  - Installing pestphp/pest (v4.3.0): Extracting archive", "  INFO  Converting tests to Pest.", "  ✓ 12 files converted"] : []),
+      ...(input.boost ? ["@@larafim:boost", "  - Installing laravel/boost (v2.10.4): Extracting archive", "  Boost installed: guidelines and MCP configured."] : []),
+    ];
+    lines.forEach((line, i) => setTimeout(() => mockEmit("node:log", { key, line }), 350 * (i + 1)));
+    const end = 350 * (lines.length + 1);
+    setTimeout(() => mockEmit("node:status", { key, state: "exited", port: null, exit_code: 0, command: "" }), end);
+    setTimeout(() => mockEmit("laravel:created", { key, path: `D:\\www\\${input.name}`, ok: true, error: null, warning: null }), end + 800);
     return key;
   },
+  laravelCancel: async (_key: string) => {},
 };
 
 export const toolsApi = inTauri
@@ -224,7 +242,8 @@ export const toolsApi = inTauri
       xdebugSet: (version: string, enabled: boolean) => invoke<XdebugInfo>("xdebug_set", { version, enabled }),
       projectRun: (path: string, tool: "artisan" | "composer", command: string) =>
         invoke<RunResult>("project_run", { path, tool, command }),
-      laravelTemplates: () => invoke<LaravelTemplate[]>("laravel_templates"),
+      laravelKits: () => invoke<LaravelKit[]>("laravel_kits"),
       laravelCreate: (input: NewLaravel) => invoke<string>("laravel_create", { input }),
+      laravelCancel: (key: string) => invoke<void>("laravel_cancel", { key }),
     }
   : mock;

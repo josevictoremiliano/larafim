@@ -48,6 +48,11 @@ caracteres**. Cole cada bloco abaixo na caixa correspondente. A explicação com
 caminhos gravados, proteções, suporte e garantia) fica em [CAPABILITIES.md](CAPABILITIES.md), que os
 textos linkam no `main`: ele precisa estar no GitHub antes do envio.
 
+A segunda recusa (0.1.3) pediu só "um contato de suporte válido ou site do desenvolvedor": por isso
+cada caixa termina com `Support contact:`. Troque `<SEU E-MAIL>` pelo e-mail de suporte só na hora de
+colar (dado pessoal não entra no repositório) e preencha o mesmo contato em *Propriedades › Informações
+de contato de suporte* e o site em *Site*.
+
 A primeira versão foi recusada no envio da 0.1.2 (política 10.6.3, "forneça informações novas ou
 ampliadas"). Se mudar o comportamento do hosts, do PATH ou da pasta de dados, atualize os dois arquivos.
 
@@ -60,13 +65,15 @@ Open-source dev tool (Tauri/WebView2) that installs PHP, Node.js and databases a
 ### unvirtualizedResources
 
 ```text
-The user's terminal runs outside the package and must find the PHP/Node Larafim installs. Writes go ONLY to %LOCALAPPDATA%\Larafim and, if the user opts in (off by default), one entry %LOCALAPPDATA%\Larafimin in HKCU\Environment Path. No HKLM. Alternatives, safeguards, support: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
+Terminal runs outside the package and must find the PHP/Node Larafim installs. Writes ONLY to %LOCALAPPDATA%\Larafim and, if the user opts in (off by default), one entry %LOCALAPPDATA%\Larafim\bin in HKCU\Environment Path. No HKLM. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
 I confirm it is used only for this and writes only to these paths.
+Support contact: <SEU E-MAIL> | Website: https://github.com/josevictoremiliano/larafim
 ```
 
 ### allowElevation
 
 ```text
-Only to add "127.0.0.1 <project>.offline" lines to the hosts file, after the user accepts UAC. Writes ONLY Larafim's own block in etc\hosts plus a one-time hosts.larafim-backup. Names are validated twice (also in the helper); IP is always 127.0.0.1. Main app never elevated. Alternatives, safeguards, support: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
+Only to add "127.0.0.1 <project>.offline" lines to etc\hosts after the user accepts UAC. Writes ONLY Larafim's own block plus a one-time hosts.larafim-backup. Names validated twice; IP always 127.0.0.1. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
 I confirm it is used only for this and writes only to these paths.
+Support contact: <SEU E-MAIL> | Website: https://github.com/josevictoremiliano/larafim
 ```

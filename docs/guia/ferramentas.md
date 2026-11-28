@@ -80,19 +80,44 @@ Larafim, o worker usa `queue:work redis --queue=<lista>`, que processa as mesmas
 
 ## Novo projeto Laravel
 
-**Novo Laravel** (na janela principal ou na bandeja) cria um projeto com `composer create-project`:
-nome, pasta, versão do PHP, starter kit e banco. A saída aparece ao vivo; no fim, o projeto já entra
-na lista com o `.env` configurado.
+**Novo Laravel** (na janela principal ou na bandeja) cria um projeto com `composer create-project`,
+**sempre com a versão mais nova do Laravel**: nome, starter kit, pasta, versão do PHP, banco e, nos
+kits, a opção **Times**. No fim, o projeto já entra na lista com o `.env` configurado.
 
-Os starter kits ficam agrupados pela versão do Laravel, todos com versão fixa:
+| Starter kit | Pacote | Front |
+|---|---|---|
+| **Só o Laravel** | `laravel/laravel` (último release) | Blade e Tailwind |
+| **React**, **Vue**, **Svelte** | `laravel/<kit>-starter-kit`, branch `main` (com Times: branch `teams`) | Inertia e TypeScript |
+| **Livewire** | `laravel/livewire-starter-kit`, branch `main` (com Times: branch `teams`) | Livewire e Flux |
 
-| Grupo | Só o Laravel | React, Vue, Livewire | PHP |
-|---|---|---|---|
-| **Laravel 13** | `laravel/laravel:^13.0` | branch `dev-main` (ainda não há versão publicada; o Larafim avisa ao escolher) | 8.3 a 8.5 |
-| **Laravel 12** | `laravel/laravel:^12.0` | versões publicadas `^1.0` (React 19, Vue 3.5, Livewire 3) | 8.2 a 8.5 |
+Os starter kits vêm do branch `main`, que acompanha o Laravel atual: é o mesmo que o instalador
+oficial (`laravel new --react`) usa. Os releases publicados dos kits (`v1.0.x`) ainda são do Laravel 12,
+por isso não são usados. O Laravel mais novo precisa do PHP 8.3 a 8.5; o PHP mais novo instalado vem
+selecionado. Os kits também rodam `npm install` e `npm run build` (precisam do Node.js do Larafim).
 
-Os modelos que não servem para o PHP escolhido ficam desabilitados. Os kits do Laravel 13 podem mudar de um projeto
-para outro; para um projeto estável com starter kit, use o grupo do Laravel 12.
+O nome e o starter kit ficam sempre à vista; pasta, PHP, banco e as opções abaixo ficam em
+**Opções**, com um resumo do que está escolhido ao lado ("PHP 8.5 · SQLite · Pest · Boost").
+
+Opções extras, as mesmas do instalador oficial (`laravel new`) e na mesma ordem, depois da criação:
+
+| Opção | Padrão | O que faz |
+|---|---|---|
+| **Testes: Pest** | ligado | Troca o PHPUnit pelo Pest e converte os testes (`pest --drift`); nos kits, o CI (`tests.yml`) passa a rodar o Pest. Com **PHPUnit**, fica como o Laravel vem. |
+| **Laravel Boost** | ligado | `composer require laravel/boost` e `boost:install`: diretrizes e servidor MCP para assistentes de IA. Acrescenta `boost:update` ao `post-update-cmd`. |
+| **Repositório Git** | desligado | `git init` e um commit para cada etapa (no branch padrão do seu Git, ou `main`). Precisa do Git instalado e de nome e e-mail configurados (`git config --global user.name` / `user.email`); o Larafim confere antes de começar. |
+
+O Larafim lembra essas escolhas (e o starter kit) para a próxima vez. Se uma etapa extra falhar, o
+projeto continua criado e cadastrado, com um aviso e o log aberto em **Detalhes**.
+
+Durante a criação, a janela mostra a etapa atual, a porcentagem e a lista de etapas (baixar o Laravel,
+pacotes do PHP, configurar, pacotes do front-end, compilar, Git, Pest, Boost, adicionar ao Larafim). A saída completa
+fica em **Detalhes**, que abre sozinho se algo der errado. **Cancelar** interrompe a criação.
+
+Se a instalação falhar no meio (o caso mais comum no Windows é o antivírus segurar um arquivo baixado:
+*Permission denied*), o Larafim tenta de novo **uma vez**, de onde parou, com menos downloads ao mesmo
+tempo. Se falhar de novo, ele mostra uma dica: pastas dentro de *Documentos* costumam ser protegidas
+pelo *Acesso controlado a pastas* do Windows; prefira uma pasta fora dela. A pasta incompleta fica no
+disco: apague-a antes de tentar de novo.
 
 O nome só aceita letras, números, `-` e `_`.
 

@@ -36,6 +36,31 @@ struct CreateJob {
     path: PathBuf,
     php: String,
     database: String,
+    /// Chave que a interface acompanha (a da primeira tentativa).
+    ui_key: String,
+    /// Starter kit: também roda npm install e build.
+    with_node: bool,
+    /// Já é a nova tentativa automática (só há uma).
+    retried: bool,
+    /// Já passou do `create-project`: rodando Git, Pest, Boost.
+    in_setup: bool,
+    /// Etapas extras que faltam, em ordem.
+    next: Vec<Stage>,
+    /// Número do último processo das etapas extras (para a chave).
+    seq: u32,
+    /// Uma etapa extra falhou: o projeto existe, mas avisa.
+    warning: Option<String>,
+}
+
+/// Etapa extra depois do `create-project`, como o `laravel new` faz.
+#[derive(Clone, Debug, PartialEq)]
+enum Stage {
+    /// Comando (texto fixo montado aqui) rodado na pasta do projeto.
+    Run(String),
+    /// Ajustes do Pest nos starter kits (CI e RefreshDatabase).
+    PestKit,
+    /// `boost:update` no post-update-cmd do composer.json.
+    BoostScript,
 }
 
 fn view_of(app: &AppHandle, path: &Path) -> Result<ProjectView, String> {
@@ -1043,43 +1068,62 @@ pub struct NewLaravel {
     name: String,
     root: PathBuf,
     php: String,
-    /// Id de um item de `LARAVEL_TEMPLATES` ("13-react", "12"…).
-    template: String,
+    /// Id de um item de `LARAVEL_KITS` ("none", "react"…).
+    kit: String,
+    /// Versão do starter kit com times (branch `teams`).
+    #[serde(default)]
+    teams: bool,
     /// "sqlite" ou "mariadb"
     database: String,
+    #[serde(flatten)]
+    extras: Extras,
 }
 
-/// Um modelo do "Novo Laravel": versão do Laravel, starter kit e o pacote do
-/// `composer create-project`, sempre com versão fixa.
+/// Opções extras, as mesmas do `laravel new` (e do Herd).
+#[derive(Deserialize, Clone, Copy, Default, Debug)]
+pub struct Extras {
+    /// Repositório Git com um commit por etapa.
+    #[serde(default)]
+    git: bool,
+    /// Pest no lugar do PHPUnit (testes convertidos).
+    #[serde(default)]
+    pest: bool,
+    /// Laravel Boost (diretrizes e MCP para assistentes de IA).
+    #[serde(default)]
+    boost: bool,
+}
+
+/// Um starter kit do "Novo Laravel". Sempre a versão mais nova do Laravel:
+/// é o que o instalador oficial (`laravel new`) e o Herd fazem.
 #[derive(Serialize, Clone, Copy)]
-pub struct LaravelTemplate {
+pub struct LaravelKit {
+    /// "none", "react", "vue", "svelte" ou "livewire".
     id: &'static str,
-    /// Grupo na interface ("13", "12").
-    laravel: &'static str,
-    /// "none", "react", "vue" ou "livewire".
-    kit: &'static str,
-    /// Nome com a versão do front ("React 19"); vazio no "só Laravel".
+    /// Nome no seletor ("React"); vazio no "só Laravel" (a interface traduz).
     label: &'static str,
+    /// Pacote do `composer create-project`.
     package: &'static str,
-    /// Faixa de PHP aceita (minors, inclusive).
+    /// Mesmo kit com times; `None` se o kit não tem essa variante.
+    #[serde(skip)]
+    teams_package: Option<&'static str>,
+    /// A interface só mostra a opção "times" quando existe.
+    teams: bool,
+    /// Faixa de PHP aceita (minors, inclusive). Atualizar a cada versão
+    /// nova do Laravel: abaixo do mínimo o Composer cairia numa versão velha.
     php_min: &'static str,
     php_max: &'static str,
-    /// Vem de um branch em desenvolvimento, não de um release.
-    preview: bool,
 }
 
-/// Lista única (a interface lê daqui). Os starter kits só têm releases
-/// marcados para o Laravel 12 (v1.0.x); os do Laravel 13 existem só no
-/// `dev-main`, então vão como prévia e o Laravel 12 continua como opção estável.
-pub const LARAVEL_TEMPLATES: &[LaravelTemplate] = &[
-    LaravelTemplate { id: "13", laravel: "13", kit: "none", label: "", package: "laravel/laravel:^13.0", php_min: "8.3", php_max: "8.5", preview: false },
-    LaravelTemplate { id: "13-react", laravel: "13", kit: "react", label: "React 19", package: "laravel/react-starter-kit:dev-main", php_min: "8.3", php_max: "8.5", preview: true },
-    LaravelTemplate { id: "13-vue", laravel: "13", kit: "vue", label: "Vue 3.5", package: "laravel/vue-starter-kit:dev-main", php_min: "8.3", php_max: "8.5", preview: true },
-    LaravelTemplate { id: "13-livewire", laravel: "13", kit: "livewire", label: "Livewire 4", package: "laravel/livewire-starter-kit:dev-main", php_min: "8.3", php_max: "8.5", preview: true },
-    LaravelTemplate { id: "12", laravel: "12", kit: "none", label: "", package: "laravel/laravel:^12.0", php_min: "8.2", php_max: "8.5", preview: false },
-    LaravelTemplate { id: "12-react", laravel: "12", kit: "react", label: "React 19", package: "laravel/react-starter-kit:^1.0", php_min: "8.2", php_max: "8.5", preview: false },
-    LaravelTemplate { id: "12-vue", laravel: "12", kit: "vue", label: "Vue 3.5", package: "laravel/vue-starter-kit:^1.0", php_min: "8.2", php_max: "8.5", preview: false },
-    LaravelTemplate { id: "12-livewire", laravel: "12", kit: "livewire", label: "Livewire 3", package: "laravel/livewire-starter-kit:^1.0", php_min: "8.2", php_max: "8.5", preview: false },
+/// Lista única (a interface lê daqui). `laravel/laravel` sem versão pega o
+/// último release; os starter kits só publicam releases para o Laravel 12,
+/// então vêm do branch `main` (o mesmo que `laravel new --react` usa), que
+/// acompanha o Laravel atual.
+pub const LARAVEL_KITS: &[LaravelKit] = &[
+    LaravelKit { id: "none", label: "", package: "laravel/laravel", teams_package: None, teams: false, php_min: "8.3", php_max: "8.5" },
+    LaravelKit { id: "react", label: "React", package: "laravel/react-starter-kit:dev-main", teams_package: Some("laravel/react-starter-kit:dev-teams"), teams: true, php_min: "8.3", php_max: "8.5" },
+    LaravelKit { id: "vue", label: "Vue", package: "laravel/vue-starter-kit:dev-main", teams_package: Some("laravel/vue-starter-kit:dev-teams"), teams: true, php_min: "8.3", php_max: "8.5" },
+    LaravelKit { id: "svelte", label: "Svelte", package: "laravel/svelte-starter-kit:dev-main", teams_package: Some("laravel/svelte-starter-kit:dev-teams"), teams: true, php_min: "8.3", php_max: "8.5" },
+    LaravelKit { id: "livewire", label: "Livewire", package: "laravel/livewire-starter-kit:dev-main", teams_package: Some("laravel/livewire-starter-kit:dev-teams"), teams: true, php_min: "8.3", php_max: "8.5" },
 ];
 
 /// "8.3" → (8, 3), para comparar minors.
@@ -1088,22 +1132,245 @@ fn minor_key(v: &str) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
-impl LaravelTemplate {
+impl LaravelKit {
     fn accepts(&self, php: &str) -> bool {
         match (minor_key(php), minor_key(self.php_min), minor_key(self.php_max)) {
             (Some(p), Some(lo), Some(hi)) => lo <= p && p <= hi,
             _ => false,
         }
     }
+
+    fn package_for(&self, teams: bool) -> Option<&'static str> {
+        if teams { self.teams_package } else { Some(self.package) }
+    }
+
+    fn with_node(&self) -> bool {
+        self.id != "none"
+    }
 }
 
 #[tauri::command]
-pub fn laravel_templates() -> Vec<LaravelTemplate> {
-    LARAVEL_TEMPLATES.to_vec()
+pub fn laravel_kits() -> Vec<LaravelKit> {
+    LARAVEL_KITS.to_vec()
+}
+
+/// Marcadores que o comando imprime entre as etapas: a interface usa para
+/// mostrar o progresso e esconde essas linhas do log.
+const NPM_STEPS: &str = " && echo @@larafim:npm && npm install --no-fund --no-audit && echo @@larafim:build && npm run build";
+
+/// Comando da criação. Os textos vêm de `LARAVEL_KITS` e de um nome já
+/// validado (letras, números, - e _), então não há o que escapar.
+fn create_command(package: &str, name: &str, with_node: bool) -> String {
+    let mut command = format!(
+        "echo @@larafim:composer && composer create-project {package} \"{name}\" --no-interaction --prefer-dist --no-progress"
+    );
+    if with_node {
+        command.push_str(&format!(" && cd \"{name}\"{NPM_STEPS}"));
+    }
+    command
+}
+
+/// `git add` + commit, sem falhar quando não há nada para commitar.
+fn commit(message: &str) -> String {
+    format!("git add . && (git diff --cached --quiet || git commit -q -m \"{message}\")")
+}
+
+/// Etapas extras na ordem do `laravel new`: Git, Pest, Boost. Os comandos
+/// são texto fixo; `branch` já passou por `safe_branch`.
+fn setup_stages(extras: Extras, starter_kit: bool, branch: &str) -> Vec<Stage> {
+    let mut stages = Vec::new();
+    if extras.git {
+        stages.push(Stage::Run(format!(
+            "echo @@larafim:git && git init -q && git add . && git commit -q -m \"Set up a fresh Laravel app\" && git branch -M {branch}"
+        )));
+    }
+    if extras.pest {
+        // Troca o PHPUnit pelo Pest e converte os testes com o drift.
+        stages.push(Stage::Run(
+            "echo @@larafim:pest && composer remove phpunit/phpunit --dev --no-update \
+             && composer require pestphp/pest pestphp/pest-plugin-laravel --dev --no-update \
+             && composer update --no-progress && php ./vendor/bin/pest --init \
+             && composer require pestphp/pest-plugin-drift --dev --no-progress && php ./vendor/bin/pest --drift \
+             && composer remove pestphp/pest-plugin-drift --dev --no-progress"
+                .into(),
+        ));
+        if starter_kit {
+            stages.push(Stage::PestKit);
+        }
+        let mut tidy = String::from("php ./vendor/bin/pint tests");
+        if extras.git {
+            tidy.push_str(&format!(" && {}", commit("Install Pest")));
+        }
+        stages.push(Stage::Run(tidy));
+    }
+    if extras.boost {
+        // Aspas: no cmd.exe o ^ fora delas é caractere de escape.
+        let mut install = String::from(
+            "echo @@larafim:boost && composer require \"laravel/boost:^2.2\" --dev -W --no-progress && php artisan boost:install --no-interaction",
+        );
+        if extras.git {
+            install.push_str(&format!(" && {}", commit("Install Laravel Boost")));
+        }
+        stages.push(Stage::Run(install));
+        stages.push(Stage::BoostScript);
+        if extras.git {
+            stages.push(Stage::Run(commit("Configure Boost post-update script")));
+        }
+    }
+    stages
+}
+
+/// Nome do branch padrão do Git do usuário, se for um nome comum; senão "main".
+/// Vai para o cmd.exe, então só letras, números e `._/-`.
+fn safe_branch(configured: &str) -> String {
+    let b = configured.trim();
+    let ok = !b.is_empty()
+        && b.len() <= 64
+        && !b.starts_with(['-', '.', '/'])
+        && !b.contains("..")
+        && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c));
+    if ok { b.to_string() } else { "main".into() }
+}
+
+/// Roda `git` com argumentos (sem shell) e devolve a saída, se deu certo.
+fn git_output(args: &[&str]) -> Option<String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(args).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Confere o Git antes de começar: sem ele (ou sem nome e e-mail) o commit
+/// falharia no fim, depois de minutos de instalação.
+fn git_branch_or_error() -> CmdResult<String> {
+    if git_output(&["--version"]).is_none() {
+        return Err(t!("o Git não foi encontrado: instale o Git for Windows ou desligue a opção Git"));
+    }
+    let name = git_output(&["config", "user.name"]).unwrap_or_default();
+    let email = git_output(&["config", "user.email"]).unwrap_or_default();
+    if name.is_empty() || email.is_empty() {
+        return Err(t!("configure seu nome e e-mail no Git (git config --global user.name e user.email) ou desligue a opção Git"));
+    }
+    Ok(safe_branch(&git_output(&["config", "--global", "init.defaultBranch"]).unwrap_or_default()))
+}
+
+/// Ajustes que o `laravel new --pest` faz nos starter kits: o CI passa a
+/// rodar o Pest e o RefreshDatabase fica num lugar só (tests/Pest.php).
+fn pest_kit_tweaks(dir: &Path) -> std::io::Result<()> {
+    let workflow = dir.join(".github").join("workflows").join("tests.yml");
+    if workflow.is_file() {
+        let s = std::fs::read_to_string(&workflow)?;
+        std::fs::write(&workflow, s.replace("./vendor/bin/phpunit", "./vendor/bin/pest"))?;
+    }
+    let tests = dir.join("tests");
+    let pest = tests.join("Pest.php");
+    if pest.is_file() {
+        let s = std::fs::read_to_string(&pest)?;
+        std::fs::write(&pest, s.replace(" // ->use(RefreshDatabase::class)", "    ->use(RefreshDatabase::class)"))?;
+    }
+    let mut stack = vec![tests];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            // Sem seguir links: só o que o create-project acabou de criar.
+            let Ok(kind) = e.file_type() else { continue };
+            let p = e.path();
+            if kind.is_dir() {
+                stack.push(p);
+            } else if kind.is_file() && p.extension().is_some_and(|x| x == "php") {
+                let s = std::fs::read_to_string(&p)?;
+                let line = "uses(\\Illuminate\\Foundation\\Testing\\RefreshDatabase::class);";
+                let t = s.replace(&format!("\n\n{line}"), "").replace(&format!("\r\n\r\n{line}"), "");
+                if t != s {
+                    std::fs::write(&p, t)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Acrescenta `boost:update` ao post-update-cmd do composer.json (como o
+/// `laravel new`), mexendo só nessa linha para não reformatar o arquivo.
+fn add_boost_script(composer_json: &str) -> Option<String> {
+    const LINE: &str = "\"@php artisan boost:update --ansi\"";
+    if composer_json.contains("boost:update") {
+        return None;
+    }
+    let key = composer_json.find("\"post-update-cmd\"")?;
+    let open = key + composer_json[key..].find('[')?;
+    let rest = &composer_json[open + 1..];
+    let nl = rest.find('\n')?;
+    // Lista vazia na mesma linha (`[]`): não mexe.
+    if rest[..nl].trim().starts_with(']') {
+        return None;
+    }
+    let next = open + 1 + nl + 1;
+    let indent: String = composer_json[next..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let eol = if rest[..nl].ends_with('\r') { "\r\n" } else { "\n" };
+    // Entra no fim da lista: depois do último item, com vírgula nele.
+    let close = next + composer_json[next..].find(']')?;
+    let body = composer_json[next..close].trim_end();
+    let last = next + body.len();
+    let mut out = String::with_capacity(composer_json.len() + 64);
+    out.push_str(&composer_json[..last]);
+    out.push(',');
+    out.push_str(eol);
+    out.push_str(&indent);
+    out.push_str(LINE);
+    out.push_str(&composer_json[last..]);
+    Some(out)
+}
+
+fn apply_boost_script(dir: &Path) -> std::io::Result<()> {
+    let file = dir.join("composer.json");
+    let s = std::fs::read_to_string(&file)?;
+    if let Some(changed) = add_boost_script(&s) {
+        std::fs::write(&file, changed)?;
+    }
+    Ok(())
+}
+
+/// O que dá para refazer depois de uma falha, olhando o que ficou na pasta.
+/// No Windows a falha mais comum é o antivírus segurar um zip baixado
+/// ("Permission denied"): o Composer desiste no meio da instalação.
+fn recovery_command(dir: &Path, with_node: bool) -> Option<String> {
+    let has_vendor = dir.join("vendor").join("autoload.php").is_file();
+    if dir.join("composer.json").is_file() && !has_vendor {
+        // Terminar a instalação e rodar os scripts que o create-project rodaria
+        // (copiar o .env, gerar a chave, criar o SQLite, migrar).
+        let mut command = String::from(
+            "echo @@larafim:retry && echo @@larafim:composer && composer install --no-interaction --prefer-dist --no-progress \
+             && composer run-script post-root-package-install --no-interaction \
+             && composer run-script post-create-project-cmd --no-interaction",
+        );
+        if with_node {
+            command.push_str(NPM_STEPS);
+        }
+        return Some(command);
+    }
+    let built = dir.join("public").join("build").join("manifest.json").is_file();
+    if with_node && has_vendor && dir.join("artisan").is_file() && !built {
+        return Some(format!("echo @@larafim:retry{NPM_STEPS}"));
+    }
+    None
+}
+
+/// Chave da nova tentativa. Diferente da primeira: reusar a chave faria o
+/// `stop()` da anterior avisar um "terminou" falso no meio da nova. As
+/// etapas extras usam `{chave}#1`, `#2`… pelo mesmo motivo.
+fn retry_key(key: &str) -> String {
+    format!("{key}#retry")
 }
 
 /// Cria o projeto com `composer create-project` (e `npm install` + build
-/// nos starter kits). A saída aparece ao vivo; no fim o projeto é importado.
+/// nos starter kits), depois as etapas extras. A saída aparece ao vivo; no
+/// fim o projeto é importado.
 #[tauri::command]
 pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<String> {
     let name = input.name.trim().to_lowercase();
@@ -1111,16 +1378,12 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
     if !valid {
         return Err(t!("use só letras, números, - e _ no nome"));
     }
-    let tpl = LARAVEL_TEMPLATES.iter().find(|t| t.id == input.template).ok_or_else(|| t!("starter kit desconhecido"))?;
-    if !tpl.accepts(&input.php) {
-        return Err(t!(
-            "o Laravel {v} precisa do PHP {a} a {b}",
-            v = tpl.laravel,
-            a = tpl.php_min,
-            b = tpl.php_max
-        ));
+    let kit = LARAVEL_KITS.iter().find(|k| k.id == input.kit).ok_or_else(|| t!("starter kit desconhecido"))?;
+    let package = kit.package_for(input.teams).ok_or_else(|| t!("esse starter kit não tem a opção de times"))?;
+    if !kit.accepts(&input.php) {
+        return Err(t!("o Laravel mais novo precisa do PHP {a} a {b}", a = kit.php_min, b = kit.php_max));
     }
-    let (package, with_node) = (tpl.package, tpl.kit != "none");
+    let with_node = kit.with_node();
     if !input.root.is_dir() {
         return Err(t!("a pasta escolhida não existe"));
     }
@@ -1138,29 +1401,66 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
     if with_node && larafim_runtimes::node::list_installed(&paths.node_dir()).is_empty() {
         return Err(t!("os starter kits precisam do Node.js: instale em Configurações › Node.js"));
     }
+    let branch = if input.extras.git { git_branch_or_error()? } else { String::new() };
     // Os atalhos (php, composer, npm) escolhem as versões; LARAFIM_PHP fixa o PHP.
     crate::terminal::ensure_shims(&app)?;
-    let mut command = format!("composer create-project {package} \"{name}\" --no-interaction --prefer-dist");
-    if with_node {
-        command.push_str(&format!(" && cd \"{name}\" && npm install && npm run build"));
-    }
     let key = format!("create:{}", target.display().to_string().to_lowercase());
-    app.state::<ToolsState>().creating.lock().unwrap().insert(
-        key.clone(),
-        CreateJob { path: target.clone(), php: input.php.clone(), database: input.database.clone() },
-    );
+    let job = CreateJob {
+        path: target.clone(),
+        php: input.php.clone(),
+        database: input.database.clone(),
+        ui_key: key.clone(),
+        with_node,
+        retried: false,
+        in_setup: false,
+        next: setup_stages(input.extras, with_node, &branch),
+        seq: 0,
+        warning: None,
+    };
+    app.state::<ToolsState>().creating.lock().unwrap().insert(key.clone(), job.clone());
+    let started = start_create(&app, &key, &input.root, create_command(package, &name, with_node), &job);
+    if let Err(e) = started {
+        app.state::<ToolsState>().creating.lock().unwrap().remove(&key);
+        return Err(e);
+    }
+    tracing::info!(name, kit = kit.id, teams = input.teams, extras = ?input.extras, package, "criando projeto Laravel");
+    Ok(key)
+}
+
+fn start_create(app: &AppHandle, key: &str, cwd: &Path, command: String, job: &CreateJob) -> CmdResult<()> {
+    let paths = app.state::<AppState>().paths.clone();
+    let mut env = vec![
+        ("LARAFIM_PHP".into(), job.php.clone()),
+        ("COMPOSER_NO_INTERACTION".into(), "1".into()),
+        // O Pest pergunta se quer apoiar o projeto; aqui não há quem responda.
+        ("PEST_NO_SUPPORT".into(), "true".into()),
+        // O laravel/pao (Laravel 13) muda os argumentos do Pest quando acha que
+        // roda dentro de um assistente de IA, e o `pest --drift` recusa os extras.
+        ("PAO_DISABLE".into(), "1".into()),
+    ];
+    if job.retried {
+        // Menos downloads simultâneos: menos chance de o antivírus travar um zip.
+        env.push(("COMPOSER_MAX_PARALLEL_HTTP".into(), "4".into()));
+    }
     app.state::<ServerState>()
         .dev
-        .start(DevSpec {
-            key: key.clone(),
-            cwd: input.root.clone(),
-            command,
-            node_dir: paths.bin_dir(),
-            env: vec![("LARAFIM_PHP".into(), input.php.clone()), ("COMPOSER_NO_INTERACTION".into(), "1".into())],
-        })
-        .map_err(|e| e.to_string())?;
-    tracing::info!(name, template = tpl.id, package, "criando projeto Laravel");
-    Ok(key)
+        .start(DevSpec { key: key.to_string(), cwd: cwd.to_path_buf(), command, node_dir: paths.bin_dir(), env })
+        .map_err(|e| e.to_string())
+}
+
+/// Interrompe a criação. A pasta incompleta fica; se o projeto já existia
+/// (etapas extras), ele é cadastrado com um aviso.
+#[tauri::command]
+pub fn laravel_cancel(app: AppHandle, key: String) -> CmdResult<()> {
+    // Só chaves de criação em andamento: não deixa a interface parar outra coisa.
+    let running = {
+        let state = app.state::<ToolsState>();
+        let creating = state.creating.lock().unwrap();
+        creating.iter().find(|(_, j)| j.ui_key == key).map(|(k, _)| k.clone())
+    };
+    let Some(running) = running else { return Err(t!("essa criação já terminou")) };
+    app.state::<ServerState>().dev.stop(&running);
+    Ok(())
 }
 
 #[derive(Serialize, Clone)]
@@ -1169,21 +1469,95 @@ struct Created {
     path: PathBuf,
     ok: bool,
     error: Option<String>,
+    /// Criado, mas uma etapa extra (Git, Pest, Boost) falhou.
+    warning: Option<String>,
 }
 
-/// Chamado quando um processo termina: se era uma criação, importa o projeto.
+/// Chamado quando um processo termina: se era uma criação, segue para a
+/// próxima etapa, tenta de novo (uma vez) ou importa o projeto.
 pub fn on_process_exit(app: &AppHandle, key: &str, code: Option<i32>) {
-    let Some(job) = app.state::<ToolsState>().creating.lock().unwrap().remove(key) else { return };
+    let Some(mut job) = app.state::<ToolsState>().creating.lock().unwrap().remove(key) else { return };
+    if !job.in_setup {
+        // code None = interrompido (Cancelar): não tenta de novo.
+        if code.is_some_and(|c| c != 0)
+            && !job.retried
+            && let Some(command) = recovery_command(&job.path, job.with_node)
+        {
+            let next = retry_key(&job.ui_key);
+            let retry = CreateJob { retried: true, ..job.clone() };
+            app.state::<ToolsState>().creating.lock().unwrap().insert(next.clone(), retry.clone());
+            match start_create(app, &next, &job.path, command, &retry) {
+                Ok(()) => {
+                    tracing::warn!(key, ?code, "criação falhou; tentando de novo");
+                    return;
+                }
+                Err(e) => {
+                    app.state::<ToolsState>().creating.lock().unwrap().remove(&next);
+                    tracing::warn!(key, error = e, "não deu para tentar de novo");
+                }
+            }
+        }
+        if code != Some(0) || !job.path.join("artisan").is_file() {
+            let error = match code {
+                Some(c) => t!("a criação falhou (código {c}). Veja a saída.", c = c),
+                None => t!("a criação foi interrompida. Veja a saída."),
+            };
+            finish(app, job, Err(error));
+            return;
+        }
+        job.in_setup = true;
+    } else if code != Some(0) {
+        // O projeto já existe e funciona: cadastra mesmo assim, com aviso.
+        tracing::warn!(key, ?code, "etapa extra da criação falhou");
+        job.next.clear();
+        job.warning = Some(match code {
+            Some(_) => t!("O projeto foi criado, mas uma etapa extra (Git, Pest ou Boost) falhou. Veja os detalhes."),
+            None => t!("O projeto foi criado, mas as etapas extras foram interrompidas."),
+        });
+    }
+    continue_setup(app, job);
+}
+
+/// Roda as etapas extras que faltam; as de arquivo na hora, os comandos
+/// como processo (a próxima segue quando ele terminar).
+fn continue_setup(app: &AppHandle, mut job: CreateJob) {
+    while !job.next.is_empty() {
+        match job.next.remove(0) {
+            Stage::PestKit => {
+                if let Err(e) = pest_kit_tweaks(&job.path) {
+                    tracing::warn!(error = %e, "ajustes do Pest falharam");
+                }
+            }
+            Stage::BoostScript => {
+                if let Err(e) = apply_boost_script(&job.path) {
+                    tracing::warn!(error = %e, "boost:update no composer.json falhou");
+                }
+            }
+            Stage::Run(command) => {
+                job.seq += 1;
+                let key = format!("{}#{}", job.ui_key, job.seq);
+                app.state::<ToolsState>().creating.lock().unwrap().insert(key.clone(), job.clone());
+                match start_create(app, &key, &job.path, command, &job) {
+                    Ok(()) => return,
+                    Err(e) => {
+                        app.state::<ToolsState>().creating.lock().unwrap().remove(&key);
+                        tracing::warn!(error = e, "etapa extra não iniciou");
+                        job.next.clear();
+                        job.warning = Some(t!("O projeto foi criado, mas uma etapa extra (Git, Pest ou Boost) falhou. Veja os detalhes."));
+                    }
+                }
+            }
+        }
+    }
+    finish(app, job, Ok(()));
+}
+
+/// Fim: importa o projeto (se deu certo) e avisa a interface.
+fn finish(app: &AppHandle, job: CreateJob, outcome: Result<(), String>) {
     let app = app.clone();
-    let key = key.to_string();
     tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
-            if code != Some(0) || !job.path.join("artisan").is_file() {
-                return Err(match code {
-                    Some(c) => t!("a criação falhou (código {c}). Veja a saída.", c = c),
-                    None => t!("a criação foi interrompida. Veja a saída."),
-                });
-            }
+            outcome?;
             {
                 let state = app.state::<AppState>();
                 let mut store = state.projects.lock().unwrap();
@@ -1204,7 +1578,13 @@ pub fn on_process_exit(app: &AppHandle, key: &str, code: Option<i32>) {
         .await;
         let _ = app.emit(
             "laravel:created",
-            Created { key, path: job.path.clone(), ok: result.is_ok(), error: result.err() },
+            Created {
+                key: job.ui_key.clone(),
+                path: job.path.clone(),
+                ok: result.is_ok(),
+                error: result.err(),
+                warning: job.warning.clone(),
+            },
         );
     });
 }
@@ -1214,34 +1594,205 @@ mod tests {
     use super::*;
 
     #[test]
-    fn laravel_templates_are_pinned_and_consistent() {
+    fn laravel_kits_are_latest_and_consistent() {
         let mut ids = std::collections::HashSet::new();
-        for t in LARAVEL_TEMPLATES {
-            assert!(ids.insert(t.id), "id repetido: {}", t.id);
-            // Vai para o cmd.exe: só caracteres de nome de pacote e versão.
-            assert!(t.package.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:^.-".contains(&b)), "{}", t.package);
-            let (pkg, version) = t.package.split_once(':').expect("versão fixa");
-            assert!(pkg.starts_with("laravel/"), "{}", t.package);
-            // Branch em desenvolvimento só quando marcado como prévia.
-            assert_eq!(version.starts_with("dev-"), t.preview, "{}", t.id);
-            assert!(minor_key(t.php_min) <= minor_key(t.php_max) && minor_key(t.php_min).is_some(), "{}", t.id);
-            assert_eq!(t.kit == "none", t.label.is_empty(), "{}", t.id);
+        // Vai para o cmd.exe: só caracteres de nome de pacote e versão.
+        let safe = |p: &str| p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:-".contains(&b));
+        for k in LARAVEL_KITS {
+            assert!(ids.insert(k.id), "id repetido: {}", k.id);
+            assert!(safe(k.package) && k.package.starts_with("laravel/"), "{}", k.package);
+            // Nada de versão antiga fixada: só o último release ou o branch atual.
+            match k.package.split_once(':') {
+                None => assert_eq!(k.id, "none"),
+                Some((_, v)) => assert_eq!(v, "dev-main", "{}", k.id),
+            }
+            assert_eq!(k.teams, k.teams_package.is_some(), "{}", k.id);
+            if let Some(p) = k.teams_package {
+                assert!(safe(p) && p.ends_with(":dev-teams"), "{p}");
+            }
+            assert!(minor_key(k.php_min) <= minor_key(k.php_max) && minor_key(k.php_min).is_some(), "{}", k.id);
+            assert_eq!(k.id == "none", k.label.is_empty(), "{}", k.id);
         }
-        // Todo grupo tem o "só Laravel" e um modelo estável (sem prévia).
-        for v in ["13", "12"] {
-            assert!(LARAVEL_TEMPLATES.iter().any(|t| t.laravel == v && t.kit == "none" && !t.preview), "{v}");
-        }
+        assert!(LARAVEL_KITS.iter().any(|k| k.id == "none"));
     }
 
     #[test]
     fn php_range_is_checked() {
-        let find = |id: &str| LARAVEL_TEMPLATES.iter().find(|t| t.id == id).unwrap();
-        assert!(find("13").accepts("8.3") && find("13").accepts("8.5"));
-        assert!(!find("13").accepts("8.2") && !find("13").accepts("8.6"));
-        assert!(find("12-react").accepts("8.2"));
+        let none = LARAVEL_KITS.iter().find(|k| k.id == "none").unwrap();
+        assert!(none.accepts("8.3") && none.accepts("8.5"));
+        assert!(!none.accepts("8.2") && !none.accepts("8.6"));
         // 8.10 é maior que 8.5 (comparação numérica, não de texto).
         for bad in ["8.10", "", "8", "x.y", "8.3; calc", "../8.3"] {
-            assert!(!find("13").accepts(bad), "{bad:?}");
+            assert!(!none.accepts(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn teams_only_where_it_exists() {
+        let find = |id: &str| LARAVEL_KITS.iter().find(|k| k.id == id).unwrap();
+        assert_eq!(find("none").package_for(true), None);
+        assert_eq!(find("react").package_for(true), Some("laravel/react-starter-kit:dev-teams"));
+        assert_eq!(find("react").package_for(false), Some("laravel/react-starter-kit:dev-main"));
+    }
+
+    #[test]
+    fn create_command_has_markers_and_quotes_the_name() {
+        let c = create_command("laravel/laravel", "loja", false);
+        assert!(c.starts_with("echo @@larafim:composer && composer create-project laravel/laravel \"loja\""));
+        assert!(!c.contains("npm"));
+        let c = create_command("laravel/vue-starter-kit:dev-main", "loja", true);
+        assert!(c.contains("cd \"loja\" && echo @@larafim:npm && npm install"));
+        assert!(c.ends_with("echo @@larafim:build && npm run build"));
+    }
+
+    #[test]
+    fn setup_stages_follow_laravel_new() {
+        let none = Extras::default();
+        assert!(setup_stages(none, true, "main").is_empty());
+
+        let all = Extras { git: true, pest: true, boost: true };
+        let s = setup_stages(all, true, "main");
+        let runs: Vec<&str> = s.iter().filter_map(|x| if let Stage::Run(c) = x { Some(c.as_str()) } else { None }).collect();
+        assert!(runs[0].starts_with("echo @@larafim:git && git init -q") && runs[0].ends_with("git branch -M main"));
+        assert!(runs[1].starts_with("echo @@larafim:pest") && runs[1].contains("pest --drift"));
+        assert!(runs[2].contains("pint tests") && runs[2].contains("Install Pest"));
+        assert!(runs[3].starts_with("echo @@larafim:boost") && runs[3].contains("\"laravel/boost:^2.2\""));
+        assert!(runs[4].contains("Configure Boost post-update script"));
+        // Ajustes de arquivo na ordem certa: depois do drift, antes do pint.
+        assert_eq!(s[2], Stage::PestKit);
+        assert!(s.contains(&Stage::BoostScript));
+
+        // Sem Git, nenhum comando de git; sem kit, sem ajustes de kit.
+        let s = setup_stages(Extras { git: false, pest: true, boost: true }, false, "main");
+        assert!(!s.contains(&Stage::PestKit));
+        assert!(s.iter().all(|x| !matches!(x, Stage::Run(c) if c.contains("git "))));
+        // ^ só entre aspas (no cmd.exe é escape).
+        for x in &s {
+            if let Stage::Run(c) = x {
+                assert!(!c.contains(" laravel/boost:^"), "{c}");
+            }
+        }
+    }
+
+    #[test]
+    fn branch_from_git_config_is_sanitized() {
+        assert_eq!(safe_branch("main\n"), "main");
+        assert_eq!(safe_branch("trunk"), "trunk");
+        assert_eq!(safe_branch("release/1.x"), "release/1.x");
+        for bad in ["", "-f", "a & calc", "a\"b", "x|y", "a..b", "../x", "%PATH%", "a\r\nb", "<script>", ".hidden"] {
+            assert_eq!(safe_branch(bad), "main", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn boost_script_is_appended_without_reformatting() {
+        let src = "{\n    \"scripts\": {\n        \"post-update-cmd\": [\n            \"@php artisan vendor:publish --tag=laravel-assets --ansi --force\"\n        ],\n        \"dev\": []\n    }\n}\n";
+        let out = add_boost_script(src).unwrap();
+        assert!(out.contains("--force\",\n            \"@php artisan boost:update --ansi\"\n        ],"), "{out}");
+        assert!(serde_json::from_str::<serde_json::Value>(&out).is_ok());
+        // Idempotente, CRLF e casos que não mexe.
+        assert_eq!(add_boost_script(&out), None);
+        let crlf = src.replace('\n', "\r\n");
+        let out = add_boost_script(&crlf).unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&out).is_ok() && out.contains("--force\",\r\n"));
+        assert_eq!(add_boost_script("{\"scripts\": {\"post-update-cmd\": []}}"), None);
+        assert_eq!(add_boost_script("{}"), None);
+    }
+
+    #[test]
+    fn pest_kit_tweaks_match_laravel_new() {
+        let dir = std::env::temp_dir().join(format!("larafim-pest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".github").join("workflows")).unwrap();
+        std::fs::create_dir_all(dir.join("tests").join("Feature")).unwrap();
+        std::fs::write(dir.join(".github/workflows/tests.yml"), "run: ./vendor/bin/phpunit\n").unwrap();
+        std::fs::write(dir.join("tests/Pest.php"), "pest()->extend(TestCase::class)\n // ->use(RefreshDatabase::class)\n").unwrap();
+        let test = "<?php\n\nuses(\\Illuminate\\Foundation\\Testing\\RefreshDatabase::class);\n\ntest('x', fn () => true);\n";
+        std::fs::write(dir.join("tests/Feature/AuthTest.php"), test).unwrap();
+        pest_kit_tweaks(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(".github/workflows/tests.yml")).unwrap(), "run: ./vendor/bin/pest\n");
+        assert!(std::fs::read_to_string(dir.join("tests/Pest.php")).unwrap().contains("\n    ->use(RefreshDatabase::class)"));
+        assert!(!std::fs::read_to_string(dir.join("tests/Feature/AuthTest.php")).unwrap().contains("uses("));
+        // Sem os arquivos (projeto diferente): não falha.
+        let empty = dir.join("vazio");
+        std::fs::create_dir_all(&empty).unwrap();
+        pest_kit_tweaks(&empty).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovery_depends_on_what_was_left() {
+        let dir = std::env::temp_dir().join(format!("larafim-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Pasta vazia (falhou antes de baixar o esqueleto): nada a refazer.
+        assert_eq!(recovery_command(&dir, true), None);
+        // Esqueleto baixado, vendor incompleto: termina o Composer.
+        std::fs::write(dir.join("composer.json"), "{}").unwrap();
+        let c = recovery_command(&dir, false).unwrap();
+        assert!(c.contains("composer install") && c.contains("post-create-project-cmd") && !c.contains("npm"));
+        assert!(recovery_command(&dir, true).unwrap().contains("npm run build"));
+        // Composer terminou, front não: só o npm.
+        std::fs::create_dir_all(dir.join("vendor")).unwrap();
+        std::fs::write(dir.join("vendor").join("autoload.php"), "<?php").unwrap();
+        std::fs::write(dir.join("artisan"), "").unwrap();
+        let c = recovery_command(&dir, true).unwrap();
+        assert!(!c.contains("composer") && c.contains("npm install"));
+        // Sem starter kit e com vendor: falha foi em outro lugar, não repete.
+        assert_eq!(recovery_command(&dir, false), None);
+        // Front já compilado: não repete.
+        std::fs::create_dir_all(dir.join("public").join("build")).unwrap();
+        std::fs::write(dir.join("public").join("build").join("manifest.json"), "{}").unwrap();
+        assert_eq!(recovery_command(&dir, true), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Criação de verdade, com rede (minutos). Roda os mesmos comandos e ajustes do app pelo cmd.exe:
+    /// `$env:LARAFIM_E2E_DIR="<pasta vazia>"; $env:LARAFIM_E2E_KIT="react"` e
+    /// `cargo test -p larafim-app e2e_create -- --ignored --nocapture`. Usa o `php`/`composer` do
+    /// PATH (o atalho do Larafim na frente) e grava a saída em `<pasta>\create.log`.
+    #[test]
+    #[ignore]
+    fn e2e_create() {
+        use std::os::windows::process::CommandExt;
+        let root = PathBuf::from(std::env::var("LARAFIM_E2E_DIR").expect("LARAFIM_E2E_DIR"));
+        let kit_id = std::env::var("LARAFIM_E2E_KIT").unwrap_or_else(|_| "none".into());
+        let kit = LARAVEL_KITS.iter().find(|k| k.id == kit_id).expect("kit");
+        let php = std::env::var("LARAFIM_E2E_PHP").unwrap_or_else(|_| "8.5".into());
+        let log = std::fs::File::create(root.join("create.log")).unwrap();
+        let run = |cwd: &Path, command: &str| {
+            let status = std::process::Command::new("cmd.exe")
+                .raw_arg(format!("/D /S /C \"{command}\""))
+                .current_dir(cwd)
+                .env("LARAFIM_PHP", &php)
+                .env("COMPOSER_NO_INTERACTION", "1")
+                .env("PEST_NO_SUPPORT", "true")
+                .env("PAO_DISABLE", "1")
+                .env("FORCE_COLOR", "0")
+                .env("NO_UPDATE_NOTIFIER", "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone().unwrap())
+                .stderr(log.try_clone().unwrap())
+                .status()
+                .unwrap();
+            assert!(status.success(), "falhou: {command}");
+        };
+        let name = "e2e-app";
+        run(&root, &create_command(kit.package, name, kit.with_node()));
+        let dir = root.join(name);
+        assert!(dir.join("artisan").is_file());
+        let branch = git_branch_or_error().unwrap();
+        for stage in setup_stages(Extras { git: true, pest: true, boost: true }, kit.with_node(), &branch) {
+            match stage {
+                Stage::Run(c) => run(&dir, &c),
+                Stage::PestKit => pest_kit_tweaks(&dir).unwrap(),
+                Stage::BoostScript => apply_boost_script(&dir).unwrap(),
+            }
+        }
+    }
+
+    #[test]
+    fn retry_key_differs() {
+        assert_ne!(retry_key("create:d:\\www\\loja"), "create:d:\\www\\loja");
     }
 }
