@@ -3,6 +3,29 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## v0.3.0
+
+### Assistentes de IA (MCP)
+
+- **O Larafim conversa com assistentes de IA** (VS Code, Claude, Cursor e outros clientes MCP), só
+  neste computador. O assistente consulta e controla projetos, bancos, serviços (MariaDB, PostgreSQL,
+  Redis, Mailpit, S3), PHP e Node, workers, configurações e logs, e cria projetos Laravel novos.
+- **Vem desligado.** Ligue em **Configurações › MCP › Permitir acesso por MCP**. Na mesma tela,
+  **Adicionar ao VS Code** instala a conexão e há a configuração pronta para outros clientes, além da
+  lista de funções.
+- **Nada muda sem prévia.** O que altera arquivos, serviços ou o sistema mostra antes o efeito e só
+  vale para aquela prévia. Certificado HTTPS e arquivo `hosts` continuam sempre com você: o assistente
+  só abre a tela.
+- **Rodapé da janela de Projetos** mostra se o MCP está ligado e quantas chamadas e tarefas do
+  assistente estão em andamento. Um clique abre a tela do MCP.
+- Com o Larafim fechado ou o MCP desligado, o assistente só vê a lista de projetos salvos.
+
+### Correções
+
+- Editar o `.env` (banco, Mailpit, S3, filas) ficou mais protegido contra trocas de arquivo no meio da
+  gravação, e continua funcionando em projetos dentro de pastas com junção (ex.: pasta de projetos
+  apontando para outro disco).
+
 ## v0.2.0
 
 ### Novo projeto Laravel
