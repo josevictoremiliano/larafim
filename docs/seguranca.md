@@ -80,6 +80,13 @@ Código: [`envfile.rs`](../crates/larafim-core/src/envfile.rs).
   valor tiver aspas simples, vai entre aspas duplas com `\`, `"` e `$` escapados. `${APP_KEY}` não é
   expandido e uma `\` no fim não quebra o arquivo.
 - Antes da primeira mudança, o `.env` original vai para `.env.larafim.bak` (**Desfazer**).
+- No Windows, o núcleo resolve o caminho real da pasta do projeto (junções e links na pasta de
+  projetos são comuns e continuam funcionando), abre essa pasta e confere que o handle aponta
+  para o mesmo caminho resolvido. A pasta fica aberta sem compartilhamento de exclusão durante a
+  operação, então nem ela nem as pastas acima podem ser renomeadas ou trocadas no meio. O `.env` e
+  a cópia são abertos relativos a esse handle: a edição recusa `.env` que seja link ou junction,
+  recusa arquivos com mais de um hard link e cria a cópia somente se o nome estiver livre. A
+  restauração lê e exclui a cópia pelo mesmo handle.
 - O Redis guarda os valores anteriores das chaves que altera no projeto, cifrados com DPAPI. Ao
   restaurar, o Larafim valida as chaves e os valores de uma linha e mantém a sintaxe original,
   inclusive referências a outras variáveis. A senha fica mascarada na prévia.
@@ -194,6 +201,29 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   pasta do usuário por `%USERPROFILE%` (com `\`, `/` e `\\`, sem diferenciar maiúsculas) e o nome de
   usuário por `<usuário>` antes de ir para a área de transferência. A pessoa vê o texto antes de copiar
   e é ela quem cola onde quiser. Nomes de projetos e pastas fora do perfil continuam no texto.
+
+### MCP local
+
+O canal entre o `larafim-mcp.exe` e o app vem **desligado**. A pessoa liga em **Configurações ›
+MCP**; só a interface muda essa opção (`mcp_set_enabled`), nenhuma ferramenta do MCP consegue.
+Desligar fecha o canal e descarta as prévias pendentes. O rodapé da janela de Projetos mostra se o
+canal está ligado e se há chamadas ou tarefas do assistente em andamento.
+
+O canal é um *named pipe* com ACL só para o usuário, recusa clientes remotos, e o cliente confere
+que o servidor pertence ao mesmo usuário. Qualquer processo desse usuário pode usá-lo enquanto
+estiver ligado: o token de confirmação prova que houve prévia, não que a pessoa concordou. Por isso
+domínio local, início com o Windows, pastas de projetos e verificação de atualizações exigem prévia
+em `config_set`, e certificado e `hosts` só abrem a tela para a pessoa decidir.
+
+O cliente de IA executa `larafim-mcp.exe` e usa a entrada e saída do processo. O servidor disponibiliza
+`projects_list` em modo de leitura e valida os argumentos antes de acessar os arquivos. A ferramenta
+retorna caminhos e metadados dos projetos consultados. A seção MCP das Configurações gera o link do VS
+Code com um esquema fixo e inclui apenas a configuração local do executável e `LARAFIM_HOME` quando
+definida explicitamente. O VS Code apresenta a configuração para revisão.
+
+Ao editar uma conexão de banco pelo MCP, a senha salva fica vinculada ao mesmo tipo, endereço, porta
+e usuário. Use a interface para mudar esses campos em uma conexão com senha, cadastrar uma senha ou
+escolher a pasta dos executáveis do cliente de banco.
 
 ## Testes
 

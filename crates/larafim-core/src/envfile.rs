@@ -8,6 +8,9 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 
+#[cfg(windows)]
+mod windows;
+
 pub const BACKUP_NAME: &str = ".env.larafim.bak";
 
 /// Uma mudança: `value: None` = comentar a linha (desativar a chave).
@@ -190,6 +193,7 @@ pub fn env_path(project: &Path) -> PathBuf {
     project.join(".env")
 }
 
+#[cfg(not(windows))]
 fn read(path: &Path) -> Result<String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
@@ -201,38 +205,93 @@ fn read(path: &Path) -> Result<String> {
 /// Só calcula o que mudaria (para a tela de confirmação).
 pub fn preview(project: &Path, changes: &[EnvChange]) -> Result<Vec<DiffLine>> {
     validate(changes)?;
-    let text = read(&env_path(project))?;
+    let text = read_project(project)?;
     Ok(apply(&text, changes).1)
+}
+
+/// Lê o conteúdo atual para montar uma prévia. Um arquivo ausente equivale a texto vazio.
+pub fn read_project(project: &Path) -> Result<String> {
+    #[cfg(windows)]
+    { windows::read(project) }
+    #[cfg(not(windows))]
+    { read(&env_path(project)) }
 }
 
 /// Grava as mudanças. Antes da primeira alteração feita pelo Larafim,
 /// guarda o `.env` original em `.env.larafim.bak`.
 pub fn write(project: &Path, changes: &[EnvChange]) -> Result<Vec<DiffLine>> {
+    Ok(write_if_matches(project, changes, |_, _| true)?.unwrap_or_default())
+}
+
+#[cfg(windows)]
+pub use windows::{has_backup, read_backup, undo_if_matches};
+
+/// Confere os textos atual e proposto antes de escrever. Se a prévia
+/// não corresponder, devolve `None` sem gravar nada.
+#[cfg(windows)]
+pub fn write_if_matches(
+    project: &Path, changes: &[EnvChange], matches: impl FnOnce(&str, &str) -> bool,
+) -> Result<Option<Vec<DiffLine>>> {
+    windows::write_if_matches(project, changes, matches)
+}
+
+#[cfg(not(windows))]
+pub fn write_if_matches(
+    project: &Path, changes: &[EnvChange], matches: impl FnOnce(&str, &str) -> bool,
+) -> Result<Option<Vec<DiffLine>>> {
     validate(changes)?;
     let path = env_path(project);
     let text = read(&path)?;
     let (new_text, diff) = apply(&text, changes);
+    if !matches(&text, &new_text) {
+        return Ok(None);
+    }
     if diff.is_empty() {
-        return Ok(diff);
+        return Ok(Some(diff));
     }
     let backup = project.join(BACKUP_NAME);
     if !backup.exists() && path.exists() {
         std::fs::copy(&path, &backup).map_err(|e| Error::io(&backup, e))?;
     }
     std::fs::write(&path, new_text).map_err(|e| Error::io(&path, e))?;
-    Ok(diff)
+    Ok(Some(diff))
 }
 
 /// Volta o `.env` para a cópia feita antes da primeira alteração.
 pub fn undo(project: &Path) -> Result<()> {
-    let backup = project.join(BACKUP_NAME);
-    if !backup.is_file() {
-        return Err(Error::Invalid(crate::t!("não há cópia do .env para restaurar")));
-    }
-    std::fs::copy(&backup, env_path(project)).map_err(|e| Error::io(&backup, e))?;
-    std::fs::remove_file(&backup).map_err(|e| Error::io(&backup, e))
+    undo_if_matches(project, |_, _| true).map(|_| ())
 }
 
+#[cfg(not(windows))]
+pub fn read_backup(project: &Path) -> Result<Option<Vec<u8>>> {
+    read_optional_bytes(&project.join(BACKUP_NAME))
+}
+
+#[cfg(not(windows))]
+fn read_optional_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::io(path, error)),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn undo_if_matches(project: &Path, matches: impl FnOnce(&[u8], &[u8]) -> bool) -> Result<bool> {
+    let backup = project.join(BACKUP_NAME);
+    let contents = read_backup(project)?
+        .ok_or_else(|| Error::Invalid(crate::t!("não há cópia do .env para restaurar")))?;
+    let path = env_path(project);
+    let current = read_optional_bytes(&path)?.unwrap_or_default();
+    if !matches(&current, &contents) {
+        return Ok(false);
+    }
+    std::fs::write(&path, contents).map_err(|e| Error::io(&path, e))?;
+    std::fs::remove_file(&backup).map_err(|e| Error::io(&backup, e))?;
+    Ok(true)
+}
+
+#[cfg(not(windows))]
 pub fn has_backup(project: &Path) -> bool {
     project.join(BACKUP_NAME).is_file()
 }
@@ -339,5 +398,121 @@ mod tests {
         std::fs::write(env_path(dir.path()), "APP_NAME=x\n").unwrap();
         assert!(write(dir.path(), &[EnvChange::set("APP_NAME", "x\nEVIL=1")]).is_err());
         assert_eq!(std::fs::read_to_string(env_path(dir.path())).unwrap(), "APP_NAME=x\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn write_and_undo_refuse_hard_linked_files() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let outside = other.path().join("fixture");
+        std::fs::write(&outside, ENV).unwrap();
+        let env = env_path(project.path());
+        let backup = project.path().join(BACKUP_NAME);
+        let changes = [EnvChange::set("DB_CONNECTION", "mariadb")];
+
+        std::fs::hard_link(&outside, &env).unwrap();
+        assert!(preview(project.path(), &changes).is_err());
+        assert!(write(project.path(), &changes).is_err());
+        std::fs::remove_file(&env).unwrap();
+        std::fs::write(&env, "APP_NAME=projeto\n").unwrap();
+
+        std::fs::hard_link(&outside, &backup).unwrap();
+        assert!(write(project.path(), &changes).is_err());
+        assert!(undo(project.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&env).unwrap(), "APP_NAME=projeto\n");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), ENV);
+    }
+
+    #[test]
+    fn rejected_preview_leaves_env_and_backup_untouched() {
+        let project = tempfile::tempdir().unwrap();
+        let env = env_path(project.path());
+        std::fs::write(&env, ENV).unwrap();
+        let changes = [EnvChange::set("DB_CONNECTION", "mariadb")];
+        let result = write_if_matches(project.path(), &changes, |before, after| {
+            assert_eq!(before, ENV);
+            assert_eq!(get(after, "DB_CONNECTION").as_deref(), Some("mariadb"));
+            false
+        }).unwrap();
+        assert!(result.is_none());
+        assert_eq!(std::fs::read_to_string(env).unwrap(), ENV);
+        assert!(!has_backup(project.path()));
+    }
+
+    #[test]
+    fn rejected_undo_preserves_both_files() {
+        let project = tempfile::tempdir().unwrap();
+        let env = env_path(project.path());
+        std::fs::write(&env, ENV).unwrap();
+        write(project.path(), &[EnvChange::set("DB_CONNECTION", "mariadb")]).unwrap();
+        let current = std::fs::read(&env).unwrap();
+        assert!(!undo_if_matches(project.path(), |now, backup| {
+            assert_eq!(now, current);
+            assert_eq!(backup, ENV.as_bytes());
+            false
+        }).unwrap());
+        assert_eq!(std::fs::read(&env).unwrap(), current);
+        assert_eq!(read_backup(project.path()).unwrap().as_deref(), Some(ENV.as_bytes()));
+    }
+
+    // Pastas de projetos atrás de junção (outro disco) são comuns: a edição
+    // segue valendo, e o arquivo gravado é o da pasta real.
+    #[cfg(windows)]
+    #[test]
+    fn project_behind_a_junction_can_be_edited() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(env_path(&real), ENV).unwrap();
+        let link = temp.path().join("link");
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"]).arg(&link).arg(&real)
+            .stdout(std::process::Stdio::null())
+            .status().unwrap().success();
+        assert!(created);
+
+        let changes = [EnvChange::set("DB_CONNECTION", "mariadb")];
+        assert!(!preview(&link, &changes).unwrap().is_empty());
+        write(&link, &changes).unwrap();
+        assert_eq!(get(&std::fs::read_to_string(env_path(&real)).unwrap(), "DB_CONNECTION").as_deref(), Some("mariadb"));
+        assert!(has_backup(&link));
+        undo(&link).unwrap();
+        assert_eq!(std::fs::read_to_string(env_path(&real)).unwrap(), ENV);
+    }
+
+    // O .env em si continua recusando link: gravar seguiria para fora do projeto.
+    #[cfg(windows)]
+    #[test]
+    fn env_that_is_a_junction_target_outside_is_refused() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let created = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"]).arg(env_path(project.path())).arg(other.path())
+            .stdout(std::process::Stdio::null())
+            .status().unwrap().success();
+        assert!(created);
+        assert!(write(project.path(), &[EnvChange::set("APP_NAME", "x")]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn env_target_and_its_ancestor_stay_open_during_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("projects");
+        let project = parent.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let env = env_path(&project);
+        std::fs::write(&env, ENV).unwrap();
+
+        let changes = [EnvChange::set("DB_CONNECTION", "mariadb")];
+        let result = write_if_matches(&project, &changes, |_, _| {
+            assert!(std::fs::rename(&parent, temp.path().join("moved")).is_err());
+            assert!(std::fs::rename(&env, project.join(".env.moved")).is_err());
+            assert!(std::fs::write(&env, "APP_NAME=trocado\n").is_err());
+            true
+        }).unwrap();
+        assert!(result.is_some());
+        assert_eq!(get(&std::fs::read_to_string(&env).unwrap(), "DB_CONNECTION").as_deref(), Some("mariadb"));
     }
 }

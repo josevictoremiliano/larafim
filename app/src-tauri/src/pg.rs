@@ -224,12 +224,18 @@ struct Progress {
 #[derive(Clone, Serialize)]
 struct Done {
     major: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
     ok: bool,
     error: Option<String>,
 }
 
 #[tauri::command]
 pub async fn pg_install(app: AppHandle, major: String) -> CmdResult<()> {
+    pg_install_tracked(app, major, None).await
+}
+
+pub(crate) async fn pg_install_tracked(app: AppHandle, major: String, operation_id: Option<String>) -> CmdResult<()> {
     let state = app.state::<PgState>();
     let entry = catalog(&state, false)
         .await?
@@ -270,7 +276,7 @@ pub async fn pg_install(app: AppHandle, major: String) -> CmdResult<()> {
         }
         .await;
         app.state::<PgState>().installing.lock().unwrap().remove(&major);
-        let _ = app.emit("pg:done", Done { major, ok: result.is_ok(), error: result.err().map(|e| e.to_string()) });
+        let _ = app.emit("pg:done", Done { major, operation_id, ok: result.is_ok(), error: result.err().map(|e| e.to_string()) });
         let _ = app.emit("services-changed", ());
     });
     Ok(())
@@ -278,12 +284,20 @@ pub async fn pg_install(app: AppHandle, major: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn pg_remove(app: AppHandle, major: String) -> CmdResult<()> {
+    pg_remove_checked(app, major, |_| Ok(())).await
+}
+
+pub(crate) async fn pg_remove_checked(
+    app: AppHandle, major: String, check: impl FnOnce(&[postgres::InstalledPg]) -> CmdResult<()>,
+) -> CmdResult<()> {
     let st = app.state::<PgState>().svc.status().await;
     if st.running && st.version.as_deref().is_some_and(|v| v.split('.').next() == Some(major.as_str())) {
         return Err(t!("desligue o PostgreSQL antes de remover esta versão"));
     }
     let paths = app.state::<AppState>().paths.clone();
-    for m in postgres::list_installed(&postgres::postgres_dir(&paths)).into_iter().filter(|m| m.major == major) {
+    let targets: Vec<_> = postgres::list_installed(&postgres::postgres_dir(&paths)).into_iter().filter(|m| m.major == major).collect();
+    check(&targets)?;
+    for m in targets {
         std::fs::remove_dir_all(&m.dir).map_err(|e| e.to_string())?;
     }
     // Os dados (data\postgres-<major>) ficam: reinstalar recupera os bancos.

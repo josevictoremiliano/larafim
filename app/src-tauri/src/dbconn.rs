@@ -84,8 +84,8 @@ fn slug(name: &str) -> String {
     if s.is_empty() { t!("banco") } else { s }
 }
 
-fn to_connection(app: &AppHandle, input: ConnectionInput) -> Result<DbConnection, String> {
-    let existing = input.id.as_deref().and_then(|id| find(app, id).ok());
+pub(crate) fn to_connection(input: ConnectionInput, connections: &[DbConnection]) -> Result<DbConnection, String> {
+    let existing = input.id.as_deref().and_then(|id| connections.iter().find(|connection| connection.id == id));
     let password_protected = match (&input.password, &existing) {
         (Some(p), _) => crate::secret::protect(p)?,
         (None, Some(e)) => e.password_protected.clone(),
@@ -95,8 +95,8 @@ fn to_connection(app: &AppHandle, input: ConnectionInput) -> Result<DbConnection
         Some(id) => id,
         None => {
             let base = slug(&input.name);
-            let used: Vec<String> = app.state::<AppState>().config.lock().unwrap().db_connections.iter().map(|c| c.id.clone()).collect();
-            (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|c| !used.contains(c)).unwrap()
+            (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+                .find(|id| !connections.iter().any(|connection| connection.id == *id)).unwrap()
         }
     };
     let c = DbConnection {
@@ -144,47 +144,65 @@ pub fn db_connections(app: AppHandle) -> Vec<ConnectionInfo> {
 /// Testa sem salvar. Devolve a versão do servidor.
 #[tauri::command]
 pub async fn db_connection_test(app: AppHandle, input: ConnectionInput) -> CmdResult<String> {
-    let c = to_connection(&app, input)?;
+    let c = to_connection(input, &app.state::<AppState>().config.lock().unwrap().db_connections)?;
     client_for(&app, &c)?.version().await
 }
 
 #[tauri::command]
 pub fn db_connection_save(app: AppHandle, input: ConnectionInput) -> CmdResult<String> {
-    let c = to_connection(&app, input)?;
     let state = app.state::<AppState>();
     let mut cfg = state.config.lock().unwrap();
-    match cfg.db_connections.iter_mut().find(|x| x.id == c.id) {
-        Some(x) => *x = c.clone(),
-        None => cfg.db_connections.push(c.clone()),
+    let c = to_connection(input, &cfg.db_connections)?;
+    save_connection(&app, &mut cfg, c)
+}
+
+pub(crate) fn save_connection(app: &AppHandle, cfg: &mut larafim_core::AppConfig, c: DbConnection) -> CmdResult<String> {
+    let mut updated = cfg.clone();
+    let id = c.id.clone();
+    match updated.db_connections.iter_mut().find(|x| x.id == id) {
+        Some(x) => *x = c,
+        None => updated.db_connections.push(c),
     }
-    cfg.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
+    updated.save(&app.state::<AppState>().paths.config_file()).map_err(|e| e.to_string())?;
+    *cfg = updated;
     let _ = app.emit("config-changed", &*cfg);
     let _ = app.emit("services-changed", ());
-    tracing::info!(id = c.id, "conexão de banco salva");
-    Ok(c.id)
+    tracing::info!(id, "conexão de banco salva");
+    Ok(id)
 }
 
 #[tauri::command]
 pub fn db_connection_remove(app: AppHandle, id: String) -> CmdResult<()> {
+    remove_if_matches(&app, &id, |_, _| true).map(|_| ())
+}
+
+/// Mantém projeto e configuração travados entre comparação e remoção.
+pub(crate) fn remove_if_matches(
+    app: &AppHandle, id: &str,
+    matches: impl FnOnce(&DbConnection, &[larafim_core::ProjectConfig]) -> bool,
+) -> CmdResult<bool> {
     let state = app.state::<AppState>();
-    let users: Vec<String> = state
-        .projects
-        .lock()
-        .unwrap()
-        .projects
-        .iter()
+    let projects = state.projects.lock().unwrap();
+    let mut cfg = state.config.lock().unwrap();
+    let connection = cfg.db_connections.iter().find(|c| c.id == id)
+        .ok_or_else(|| t!("conexão não encontrada"))?;
+    if !matches(connection, &projects.projects) { return Ok(false); }
+    let users: Vec<String> = projects.projects.iter()
         .filter(|p| p.database.as_deref() == Some(&format!("external:{id}")))
-        .map(|p| p.domain.clone())
-        .collect();
+        .map(|p| p.domain.clone()).collect();
     if !users.is_empty() {
         return Err(t!("a conexão é usada por: {a}. Troque o banco desses projetos antes.", a = users.join(", ")));
     }
-    let mut cfg = state.config.lock().unwrap();
-    cfg.db_connections.retain(|c| c.id != id);
-    cfg.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
-    let _ = app.emit("config-changed", &*cfg);
+    let mut updated = cfg.clone();
+    updated.db_connections.retain(|c| c.id != id);
+    updated.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
+    *cfg = updated;
+    let config = cfg.clone();
+    drop(cfg);
+    drop(projects);
+    let _ = app.emit("config-changed", &config);
     let _ = app.emit("services-changed", ());
-    Ok(())
+    Ok(true)
 }
 
 /// Um banco encontrado rodando no PC.

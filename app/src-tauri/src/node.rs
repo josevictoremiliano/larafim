@@ -15,10 +15,12 @@ use crate::AppState;
 
 type CmdResult<T> = Result<T, String>;
 
+type RunningInstall = (Arc<AtomicBool>, Option<String>);
+
 #[derive(Default)]
 pub struct NodeState {
     catalog: Mutex<Option<(Instant, Vec<NodeEntry>)>>,
-    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    running: Mutex<HashMap<String, RunningInstall>>,
 }
 
 #[derive(Serialize)]
@@ -102,12 +104,20 @@ struct Progress {
 #[derive(Clone, Serialize)]
 struct Done {
     major: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
     ok: bool,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 #[tauri::command]
 pub async fn node_install(app: AppHandle, state: State<'_, NodeState>, major: String) -> CmdResult<()> {
+    node_install_tracked(app, state, major, None).await
+}
+
+pub(crate) async fn node_install_tracked(app: AppHandle, state: State<'_, NodeState>, major: String, operation_id: Option<String>) -> CmdResult<()> {
     let entry = catalog(&state, false)
         .await?
         .into_iter()
@@ -119,7 +129,7 @@ pub async fn node_install(app: AppHandle, state: State<'_, NodeState>, major: St
         if r.contains_key(&major) {
             return Err(t!("o Node {major} já está sendo instalado", major = major));
         }
-        r.insert(major.clone(), cancel.clone());
+        r.insert(major.clone(), (cancel.clone(), operation_id.clone()));
     }
     tauri::async_runtime::spawn(async move {
         let paths = app.state::<AppState>().paths.clone();
@@ -140,7 +150,7 @@ pub async fn node_install(app: AppHandle, state: State<'_, NodeState>, major: St
         app.state::<NodeState>().running.lock().unwrap().remove(&major);
         let _ = app.emit(
             "node:done",
-            Done { major, ok: result.is_ok(), error: result.err().map(|e| e.to_string()) },
+            Done { major, operation_id, ok: result.is_ok(), code: result.as_ref().err().map(|e| e.code().to_string()), error: result.err().map(|e| e.to_string()) },
         );
     });
     Ok(())
@@ -148,14 +158,39 @@ pub async fn node_install(app: AppHandle, state: State<'_, NodeState>, major: St
 
 #[tauri::command]
 pub fn node_cancel(state: State<'_, NodeState>, major: String) {
-    if let Some(f) = state.running.lock().unwrap().get(&major) {
-        f.store(true, Ordering::Relaxed);
+    cancel_if_running(&state, &major);
+}
+
+pub(crate) fn cancel_if_running(state: &NodeState, major: &str) -> bool {
+    if let Some((flag, _)) = state.running.lock().unwrap().get(major) {
+        flag.store(true, Ordering::Relaxed);
+        true
+    } else { false }
+}
+
+pub(crate) fn node_cancel_tracked(state: &NodeState, major: &str, operation_id: &str) -> bool {
+    if let Some((flag, Some(id))) = state.running.lock().unwrap().get(major)
+        && id == operation_id
+    {
+        flag.store(true, Ordering::Relaxed);
+        return true;
     }
+    false
 }
 
 #[tauri::command]
-pub fn node_remove(app: State<'_, AppState>, major: String) -> CmdResult<()> {
-    node::remove_major(&app.paths, &major).map(|_| ()).map_err(|e| e.to_string())
+pub fn node_remove(app: State<'_, AppState>, state: State<'_, NodeState>, major: String) -> CmdResult<()> {
+    node_remove_if(&app, &state, &major, |_| Ok(()))
+}
+
+pub(crate) fn node_remove_if<E>(app: &AppState, state: &NodeState, major: &str, check: impl FnOnce(&[node::InstalledNode]) -> Result<(), E>) -> Result<(), E>
+where E: From<String> {
+    let running = state.running.lock().unwrap();
+    if running.contains_key(major) { return Err(t!("espere a instalação terminar").into()); }
+    let versions: Vec<_> = node::list_installed(&app.paths.node_dir()).into_iter().filter(|n| n.major == major).collect();
+    check(&versions)?;
+    node::remove_major(&app.paths, major).map_err(|e| E::from(e.to_string()))?;
+    Ok(())
 }
 
 /// Majors instalados (para o seletor do projeto).
@@ -164,4 +199,22 @@ pub fn node_installed(app: State<'_, AppState>) -> Vec<String> {
     let mut v: Vec<String> = node::list_installed(&app.paths.node_dir()).into_iter().map(|n| n.major).collect();
     v.dedup();
     v
+}
+
+#[cfg(test)]
+mod tracked_cancel_tests {
+    use super::*;
+    #[test]
+    fn cancels_only_matching_operation() {
+        let state = NodeState::default();
+        let flag = Arc::new(AtomicBool::new(false));
+        state.running.lock().unwrap().insert("1".into(), (flag.clone(), None));
+        assert!(!node_cancel_tracked(&state, "1", "id"));
+        assert!(!flag.load(Ordering::Relaxed));
+        state.running.lock().unwrap().insert("1".into(), (flag.clone(), Some("id".into())));
+        assert!(!node_cancel_tracked(&state, "1", "other"));
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(node_cancel_tracked(&state, "1", "id"));
+        assert!(flag.load(Ordering::Relaxed));
+    }
 }

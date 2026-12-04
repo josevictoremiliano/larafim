@@ -36,7 +36,7 @@ class AppState {
     if (change.language) setLanguage(change.language);
     this.saving = true;
     try {
-      this.config = await api.saveConfig(next);
+      this.config = await api.saveConfig(change);
       this.error = null;
     } catch (e) {
       this.config = previous;

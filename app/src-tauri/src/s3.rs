@@ -138,6 +138,14 @@ pub async fn s3_install(app: AppHandle) -> CmdResult<()> {
 
 /// Liga o RustFS (dados em data\s3) e espera a API responder.
 pub async fn start_s3(app: &AppHandle) -> Result<(), String> {
+    start_s3_inner(app, None).await
+}
+
+pub(crate) async fn start_s3_with_secret(app: &AppHandle, secret: &str) -> Result<(), String> {
+    start_s3_inner(app, Some(secret)).await
+}
+
+async fn start_s3_inner(app: &AppHandle, supplied_secret: Option<&str>) -> Result<(), String> {
     if s3_running(app) {
         return Ok(());
     }
@@ -170,7 +178,7 @@ pub async fn start_s3(app: &AppHandle) -> Result<(), String> {
                 ("RUSTFS_CONSOLE_ENABLE".into(), "true".into()),
                 ("RUSTFS_CONSOLE_ADDRESS".into(), format!("127.0.0.1:{S3_CONSOLE_PORT}")),
                 ("RUSTFS_ACCESS_KEY".into(), S3_ACCESS.into()),
-                ("RUSTFS_SECRET_KEY".into(), secret(app)?),
+                ("RUSTFS_SECRET_KEY".into(), match supplied_secret { Some(value) => value.to_string(), None => secret(app)? }),
             ],
         })
         .map_err(|e| e.to_string())?;
@@ -264,6 +272,12 @@ pub fn project_storage_preview(app: AppHandle, path: PathBuf) -> CmdResult<Stora
 /// Liga o projeto ao S3 local (cria o bucket e ajusta o .env) ou desvincula.
 #[tauri::command]
 pub async fn project_storage_apply(app: AppHandle, path: PathBuf, kind: String) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_storage_apply_locked(app, &guard, kind).await
+}
+
+pub(crate) async fn project_storage_apply_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, kind: String) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
     if kind == "s3" {
         start_s3(&app).await?;
         let bucket = s3::bucket_name(&project_domain(&app, &path)?);

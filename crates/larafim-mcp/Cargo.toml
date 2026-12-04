@@ -1,0 +1,29 @@
+[package]
+name = "larafim-mcp"
+description = "Servidor MCP local (stdio) do Larafim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "larafim-mcp"
+path = "src/main.rs"
+
+[dependencies]
+larafim-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# SDK oficial do MCP; só o lado servidor e o transporte stdio.
+rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-io"] }
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "net", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security_Authorization", "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

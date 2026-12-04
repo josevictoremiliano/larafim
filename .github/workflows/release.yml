@@ -65,7 +65,7 @@ jobs:
         run: |
           node scripts/i18n.mjs check --strict
           Push-Location app; npm run build; Pop-Location
-          cargo build -p larafim-shim --release --locked
+          cargo build -p larafim-shim -p larafim-mcp --release --locked
           cargo test --workspace --locked
 
       # A chave pública do updater precisa estar no tauri.conf.json, senão
@@ -80,7 +80,7 @@ jobs:
           }
 
       # `tauri build` roda o beforeBuildCommand (traduções do instalador,
-      # larafim-shim e interface) e gera o instalador NSIS. Com a chave
+      # executáveis auxiliares e interface) e gera o instalador NSIS. Com a chave
       # privada do updater ele também gera o `.sig` do instalador, que o app
       # confere antes de atualizar.
       - name: Compilar o instalador

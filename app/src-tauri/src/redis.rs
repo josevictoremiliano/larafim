@@ -173,12 +173,23 @@ pub async fn redis_configure(app: AppHandle, backend: String, distro: Option<Str
 /// Tira o Redis do Larafim (o volume do Docker e o `dump.rdb` ficam).
 #[tauri::command]
 pub async fn redis_remove(app: AppHandle) -> CmdResult<()> {
+    redis_remove_checked(app, |_| Ok(())).await
+}
+
+pub(crate) async fn redis_remove_checked(
+    app: AppHandle, check: impl Fn(&Option<RedisConfig>) -> CmdResult<()>,
+) -> CmdResult<()> {
+    check(&redis_config(&app))?;
     stop_redis(&app).await;
     let state = app.state::<AppState>();
     {
         let mut c = state.config.lock().unwrap();
-        c.redis = None;
-        c.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
+        check(&c.redis)?;
+        let before = c.redis.take();
+        if let Err(error) = c.save(&state.paths.config_file()) {
+            c.redis = before;
+            return Err(error.to_string());
+        }
     }
     let _ = app.emit("services-changed", ());
     Ok(())
@@ -303,6 +314,12 @@ pub async fn redis_stop(app: AppHandle) {
 /// confirma antes; o Larafim não traz a extensão phpredis para Windows).
 #[tauri::command]
 pub async fn project_install_predis(app: AppHandle, path: std::path::PathBuf) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_install_predis_locked(app, &guard).await
+}
+
+pub(crate) async fn project_install_predis_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
     if core_redis::has_predis(&path) {
         return Ok(());
     }
@@ -394,7 +411,66 @@ pub fn project_queue_redis_preview(app: AppHandle, path: std::path::PathBuf, con
 /// Liga o Redis para as filas ou devolve as chaves do `.env` ao estado anterior.
 #[tauri::command]
 pub async fn project_queue_connection(app: AppHandle, path: std::path::PathBuf, connection: String) -> CmdResult<()> {
-    let port = redis_port(&app, &connection)?;
+    let guard = crate::project_env::lock(&path).await?;
+    project_queue_connection_locked(app, &guard, connection).await
+}
+
+pub(crate) async fn project_queue_connection_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, connection: String) -> CmdResult<()> {
+    change_queue_connection(app, guard, &connection, None).await
+}
+
+pub(crate) async fn project_queue_connection_confirmed(
+    app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, connection: &str, expected: &QueueEffect,
+) -> CmdResult<()> {
+    change_queue_connection(app, guard, connection, Some(expected)).await
+}
+
+#[derive(Serialize, PartialEq, Eq)]
+pub(crate) struct QueueEffect {
+    project_hash: Vec<u8>,
+    env_hash: Vec<u8>,
+    redis: Option<RedisConfig>,
+    connection: String,
+    pub(crate) env_keys: Vec<String>,
+    pub(crate) needs_predis: bool,
+}
+
+pub(crate) fn queue_effect(app: &AppHandle, path: &std::path::Path, connection: &str) -> CmdResult<QueueEffect> {
+    use sha2::{Digest, Sha256};
+    let project = crate::services::project_config(app, path)?;
+    let redis = if connection == "redis" {
+        Some(redis_config(app).ok_or_else(|| t!("adicione o Redis em Configurações › Serviços"))?)
+    } else {
+        None
+    };
+    let changes = if let Some(cfg) = &redis {
+        core_redis::env_changes(cfg.port)
+    } else {
+        saved_env(&project)?.as_ref().map(core_redis::restore_env).unwrap_or_default()
+    };
+    if !changes.is_empty() && !envfile::env_path(path).is_file() {
+        return Err(t!("o projeto não tem arquivo .env"));
+    }
+    let text = if changes.is_empty() { String::new() } else {
+        envfile::read_project(path).map_err(|e| e.to_string())?
+    };
+    envfile::validate(&changes).map_err(|e| e.to_string())?;
+    let diff = envfile::apply(&text, &changes).1;
+    Ok(QueueEffect {
+        project_hash: Sha256::digest(serde_json::to_vec(&project).map_err(|e| e.to_string())?).to_vec(),
+        env_hash: Sha256::digest(text.as_bytes()).to_vec(),
+        needs_predis: redis.is_some() && !core_redis::has_predis(path),
+        redis,
+        connection: connection.into(),
+        env_keys: diff.into_iter().map(|line| line.key).collect(),
+    })
+}
+
+async fn change_queue_connection(
+    app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, connection: &str, expected: Option<&QueueEffect>,
+) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
+    let port = redis_port(&app, connection)?;
     let state = app.state::<AppState>();
     let path = state.projects.lock().unwrap().find(&path).ok_or_else(|| t!("importe o projeto antes"))?.path.clone();
     if connection == "redis" {
@@ -406,9 +482,14 @@ pub async fn project_queue_connection(app: AppHandle, path: std::path::PathBuf, 
         }
         start_redis(&app).await?;
     }
+    if let Some(expected) = expected && (queue_effect(&app, &path, connection)? != *expected
+        || port != expected.redis.as_ref().map(|cfg| cfg.port))
+    {
+        return Err(t!("O projeto mudou. Gere uma nova prévia."));
+    }
     {
         let mut store = state.projects.lock().unwrap();
-        set_project_queue_connection(&mut store, &state.paths.projects_file(), &path, port)?;
+        set_project_queue_connection(&mut store, &state.paths.projects_file(), &path, port, expected)?;
     }
     crate::tools::env_changed(&app, &path);
     crate::tools::notify_projects(&app);
@@ -421,19 +502,26 @@ fn set_project_queue_connection(
     projects_file: &std::path::Path,
     path: &std::path::Path,
     port: Option<u16>,
+    expected: Option<&QueueEffect>,
 ) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
     let index = store.projects.iter().position(|p| larafim_core::store::same_path(&p.path, path))
         .ok_or_else(|| t!("importe o projeto antes"))?;
     let before = store.projects[index].clone();
+    if let Some(expected) = expected
+        && Sha256::digest(serde_json::to_vec(&before).map_err(|e| e.to_string())?).as_slice() != expected.project_hash
+    {
+        return Err(t!("O projeto mudou. Gere uma nova prévia."));
+    }
     let mut saved = saved_env(&before)?;
     let env = envfile::env_path(path);
     if let Some(port) = port {
         let changes = core_redis::env_changes(port);
-        let text = match std::fs::read_to_string(&env) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
-        };
+        let text = env.is_file().then(|| envfile::read_project(path))
+            .transpose().map_err(|e| e.to_string())?;
+        if expected.is_some() && text.is_none() {
+            return Err(t!("O projeto mudou. Gere uma nova prévia."));
+        }
         // Só a primeira ativação pode criar uma cópia. Projetos legados já
         // perderam o valor original e não podem registrar o valor aplicado.
         if saved.is_some() || before.queue_connection.is_none() {
@@ -450,7 +538,7 @@ fn set_project_queue_connection(
             store.projects[index] = before;
             return Err(e.to_string());
         }
-        if text.is_some() && let Err(e) = envfile::write(path, &changes) {
+        if let Some(text) = text && let Err(e) = write_queue_env(path, &changes, expected, Some(&text)) {
             let current = std::mem::replace(&mut store.projects[index], before);
             if let Err(rollback) = store.save(projects_file) {
                 store.projects[index] = current;
@@ -460,7 +548,7 @@ fn set_project_queue_connection(
         }
     } else {
         if let Some(saved) = saved {
-            envfile::write(path, &core_redis::restore_env(&saved)).map_err(|e| e.to_string())?;
+            write_queue_env(path, &core_redis::restore_env(&saved), expected, None)?;
         }
         store.projects[index].queue_connection = None;
         store.projects[index].queue_redis_env = None;
@@ -472,6 +560,20 @@ fn set_project_queue_connection(
     Ok(())
 }
 
+fn write_queue_env(
+    path: &std::path::Path, changes: &[envfile::EnvChange], expected: Option<&QueueEffect>, original: Option<&str>,
+) -> CmdResult<()> {
+    use sha2::{Digest, Sha256};
+    if changes.is_empty() { return Ok(()); }
+    let result = envfile::write_if_matches(path, changes, |current, _| {
+        original.is_none_or(|text| current == text)
+            && expected.is_none_or(|state| Sha256::digest(current.as_bytes()).as_slice() == state.env_hash)
+    }).map_err(|e| e.to_string())?;
+    if result.is_none() {
+        return Err(t!("O projeto mudou. Gere uma nova prévia."));
+    }
+    Ok(())
+}
 /// Algum projeto online usa o Redis?
 pub fn wanted_by(view: &larafim_core::ProjectView) -> bool {
     view.queue_connection.as_deref() == Some("redis")

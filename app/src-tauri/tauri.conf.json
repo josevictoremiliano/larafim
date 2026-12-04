@@ -4,9 +4,9 @@
   "version": "0.2.0",
   "identifier": "dev.larafim.app",
   "build": {
-    "beforeDevCommand": "cargo build -p larafim-shim && npm run dev",
+    "beforeDevCommand": "cargo build -p larafim-shim -p larafim-mcp --release && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node ../scripts/i18n.mjs sync && cargo build -p larafim-shim --release && npm run build",
+    "beforeBuildCommand": "node ../scripts/i18n.mjs sync && cargo build -p larafim-shim -p larafim-mcp --release && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -44,7 +44,8 @@
       }
     },
     "resources": {
-      "../../target/release/larafim-shim.exe": "larafim-shim.exe"
+      "../../target/release/larafim-shim.exe": "larafim-shim.exe",
+      "../../target/release/larafim-mcp.exe": "larafim-mcp.exe"
     },
     "shortDescription": "PHP, Node e bancos locais para seus projetos",
     "publisher": "Larafim"

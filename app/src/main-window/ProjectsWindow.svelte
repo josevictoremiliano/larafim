@@ -8,6 +8,7 @@
   import { projectsApi, type FolderProposal, type Project, type ProjectsOverview } from "../lib/projects";
   import { asServerError, server, type ServerError, type ServerStatus } from "../lib/server";
   import { app } from "../lib/state.svelte";
+  import { mcpApi, type McpStatus } from "../lib/mcp";
   import TitleBar from "../lib/TitleBar.svelte";
   import AddProjectDialog from "./AddProjectDialog.svelte";
   import NewLaravelDialog from "./NewLaravelDialog.svelte";
@@ -41,6 +42,22 @@
   $effect(() => {
     updates.status().then((s) => (update = s)).catch(() => {});
     return onEvent<UpdateStatus>("app:update", (s) => (update = s));
+  });
+
+  // Indicador do MCP no rodapé: ligado/desligado e o que o assistente está fazendo.
+  let mcp = $state<McpStatus | null>(null);
+  $effect(() => {
+    mcpApi.status().then((s) => (mcp = s)).catch(() => {});
+    return onEvent<McpStatus>("mcp:status", (s) => (mcp = s));
+  });
+  const mcpBusy = $derived((mcp?.active_calls ?? 0) + (mcp?.running_tasks ?? 0));
+  const mcpTitle = $derived.by(() => {
+    if (!mcp?.enabled) return t("MCP desligado. Clique para abrir as configurações do MCP.");
+    if (mcp.error) return mcp.error;
+    const last = mcp.last_call
+      ? t("Última chamada: {time}", { time: new Date(mcp.last_call * 1000).toLocaleTimeString() })
+      : t("Nenhuma chamada desde que o Larafim abriu.");
+    return `${t("Assistentes de IA podem usar o Larafim por MCP.")} ${last}`;
   });
 
   // Aberta pelo painel da bandeja em "Novo projeto Laravel": já começa no diálogo.
@@ -367,6 +384,21 @@
     {#if newCount}<span class="sep"></span><span>{plural(newCount, "{n} novo", "{n} novos")}</span>{/if}
     <span class="sep"></span>
     <span>{t("Domínio .{tld}", { tld: app.config?.tld ?? "" })}</span>
+    {#if mcp}
+      <span class="sep"></span>
+      <button class="mcp" class:warn={!!mcp.error} title={mcpTitle} onclick={() => api.openSettings("mcp")}>
+        <span class="dot" class:on={mcp.listening} class:busy={mcpBusy > 0}></span>
+        {#if !mcp.enabled}
+          {t("MCP desligado")}
+        {:else if mcp.error}
+          {t("MCP com erro")}
+        {:else if mcpBusy}
+          {plural(mcpBusy, "MCP · {n} em andamento", "MCP · {n} em andamento")}
+        {:else}
+          {t("MCP ligado")}
+        {/if}
+      </button>
+    {/if}
     <span class="grow"></span>
     {#if app.saving}<span>{t("Salvando…")}</span>{/if}
     <span>Larafim {app.info?.version}</span>
@@ -673,6 +705,38 @@
   }
   .link.warn {
     color: var(--warn);
+  }
+  .mcp {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: none;
+    font: inherit;
+    color: inherit;
+  }
+  .mcp:hover {
+    background: var(--subtle-hover);
+  }
+  .mcp.warn {
+    color: var(--warn);
+  }
+  /* Assistente trabalhando: o ponto pulsa devagar. */
+  .mcp .dot.busy {
+    background: var(--accent);
+    animation: mcp-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes mcp-pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mcp .dot.busy {
+      animation: none;
+    }
   }
   .sep {
     width: 1px;

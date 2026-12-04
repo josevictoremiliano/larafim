@@ -12,6 +12,7 @@
 | [Ferramentas](guia/ferramentas.md) | Logs, Xdebug, workers do Laravel, novo projeto Laravel, painel da bandeja |
 | [HTTPS e domínios](guia/https-e-dominios.md) | Domínio `.offline`, arquivo `hosts`, certificado local |
 | [Terminal](guia/terminal.md) | `php` e `composer` com a versão certa em qualquer terminal |
+| [MCP](guia/mcp.md) | Conectar um assistente de IA ao Larafim e consultar projetos |
 | [Problemas comuns](guia/problemas-comuns.md) | Porta ocupada, SmartScreen, antivírus, Firefox… |
 
 ## Desenvolver
@@ -33,3 +34,6 @@
 [`plano/`](plano/PLANO.md) guarda o planejamento original (decisões, roadmap por fases e as
 especificações de telas). É útil para entender o *porquê* das escolhas; o comportamento atual está
 nos guias acima.
+
+A [especificação do MCP](plano/06_ESPECIFICACAO_MCP.md) registra os requisitos para uma IA operar o
+Larafim. O primeiro recorte implementa a consulta de projetos.

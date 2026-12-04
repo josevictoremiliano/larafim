@@ -6,8 +6,11 @@
 
 mod commands;
 mod diagnostics;
+mod mcp_bridge;
+mod mcp_settings;
 mod node;
 mod php;
+mod project_env;
 mod projects;
 mod server;
 mod dbconn;
@@ -96,10 +99,15 @@ pub fn run() {
         .manage(pg::PgState::default())
         .manage(tools::ToolsState::default())
         .manage(updates::UpdateState::default())
+        .manage(mcp_bridge::Bridge::new())
+        .manage(mcp_bridge::TaskState::default())
+        .manage(mcp_bridge::ConfirmationState::default())
+        .manage(mcp_bridge::McpRuntime::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             service_info::service_info,
             commands::save_config,
+            commands::patch_config,
             commands::app_info,
             commands::open_data_dir,
             commands::open_folder,
@@ -210,6 +218,10 @@ pub fn run() {
             diagnostics::open_logs_folder,
             diagnostics::open_latest_log,
             diagnostics::diagnostics_report,
+            mcp_settings::mcp_info,
+            mcp_settings::mcp_open_vscode,
+            mcp_bridge::mcp_status,
+            mcp_bridge::mcp_set_enabled,
             services::suggest_own_port,
             services::own_start,
             services::own_stop,
@@ -240,6 +252,7 @@ pub fn run() {
             php::start_update_checker(app.handle().clone());
             updates::start_checker(app.handle().clone());
             server::start(app.handle());
+            mcp_bridge::start(app.handle());
             terminal::refresh_on_start(app.handle());
             let autostart = app.state::<AppState>().config.lock().map(|c| c.start_with_windows).unwrap_or(false);
             autostart::sync(autostart);

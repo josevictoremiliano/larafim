@@ -122,6 +122,24 @@ pub struct ProjectView {
     pub online: bool,
 }
 
+/// Lista completa que a interface e o MCP mostram: projetos (detectados +
+/// importados) e as pastas ignoradas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectsOverview {
+    pub projects: Vec<ProjectView>,
+    pub ignored: Vec<PathBuf>,
+}
+
+/// Lê a lista direto do disco (`config.toml` + `projects.toml`), sem gravar
+/// nada e sem criar pastas. Arquivo ausente vale como vazio, igual ao app;
+/// arquivo ilegível vira erro (o app cai no padrão, mas quem lê de fora
+/// precisa saber que o dado não é confiável).
+pub fn read_overview(paths: &crate::Paths) -> Result<ProjectsOverview> {
+    let config = crate::AppConfig::load(&paths.config_file())?;
+    let store = ProjectsFile::load(&paths.projects_file())?;
+    Ok(store.overview(&config.roots))
+}
+
 /// Compara caminhos do Windows sem diferenciar maiúsculas e barras.
 pub fn same_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
@@ -192,6 +210,11 @@ impl ProjectsFile {
 
         views.sort_by_key(|v| v.name.to_lowercase());
         views
+    }
+
+    /// Lista + ignorados. Só lê arquivos (a varredura toca o disco).
+    pub fn overview(&self, roots: &[PathBuf]) -> ProjectsOverview {
+        ProjectsOverview { projects: self.views(roots), ignored: self.ignored.clone() }
     }
 
     /// Importa uma pasta com a configuração sugerida. Devolve o domínio dado.
@@ -603,6 +626,39 @@ mod tests {
         fs::remove_dir_all(&solo).unwrap();
         let views = store.views(&[a]);
         assert_eq!(views.iter().find(|v| v.name == "avulso").unwrap().status, ProjectStatus::Missing);
+    }
+
+    #[test]
+    fn read_overview_only_reads() {
+        let (tmp, a, _b) = setup();
+        let home = tmp.path().join("Larafim");
+        let paths = crate::Paths::at(&home);
+
+        // Sem arquivos: vazio, e nenhuma pasta é criada.
+        let empty = read_overview(&paths).unwrap();
+        assert!(empty.projects.is_empty() && empty.ignored.is_empty());
+        assert!(!home.exists(), "a leitura não pode criar a pasta de dados");
+
+        fs::create_dir_all(&home).unwrap();
+        let config = crate::AppConfig { roots: vec![a.clone()], ..Default::default() };
+        config.save(&paths.config_file()).unwrap();
+        let mut store = ProjectsFile::default();
+        store.import(&a.join("loja")).unwrap();
+        store.ignore(&a.join("blog"));
+        store.save(&paths.projects_file()).unwrap();
+        let before = (fs::read(paths.config_file()).unwrap(), fs::read(paths.projects_file()).unwrap());
+
+        let overview = read_overview(&paths).unwrap();
+        assert_eq!(overview, store.overview(std::slice::from_ref(&a)));
+        let loja = overview.projects.iter().find(|v| v.name == "loja").unwrap();
+        assert_eq!(loja.status, ProjectStatus::Imported);
+        assert!(overview.ignored.iter().any(|i| same_path(i, &a.join("blog"))));
+        let after = (fs::read(paths.config_file()).unwrap(), fs::read(paths.projects_file()).unwrap());
+        assert_eq!(before, after, "a leitura não pode gravar");
+
+        // Arquivo ilegível vira erro, não lista vazia.
+        fs::write(paths.projects_file(), "[[project]]\npath = \n").unwrap();
+        assert!(matches!(read_overview(&paths), Err(Error::ConfigParse { .. })));
     }
 
     #[test]

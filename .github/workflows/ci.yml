@@ -51,14 +51,13 @@ jobs:
         working-directory: app
         run: npm run check
 
-      # O app embute a interface compilada e o larafim-shim.exe: os dois
-      # precisam existir antes de compilar o Rust.
+      # O app usa a interface compilada e os executáveis auxiliares de release.
       - name: Interface compila
         working-directory: app
         run: npm run build
 
-      - name: larafim-shim (release)
-        run: cargo build -p larafim-shim --release --locked
+      - name: Executáveis auxiliares (release)
+        run: cargo build -p larafim-shim -p larafim-mcp --release --locked
 
       - name: Clippy (sem avisos)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

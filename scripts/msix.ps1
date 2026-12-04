@@ -1,5 +1,5 @@
 # Monta o pacote MSIX da Microsoft Store a partir do que o `tauri build` já
-# compilou (target/release/larafim-app.exe e larafim-shim.exe).
+# compilou (target/release/larafim-app.exe, larafim-shim.exe e larafim-mcp.exe).
 #
 #   .\scripts\msix.ps1          # pacote sem assinatura: é o que vai para a Store (ela assina)
 #   .\scripts\msix.ps1 -Sign    # assina com um certificado de teste, só para instalar neste PC
@@ -22,7 +22,8 @@ $version = (Get-Content (Join-Path $root "app/src-tauri/tauri.conf.json") -Raw |
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "versão inesperada em tauri.conf.json: $version" }
 $msixVersion = "$version.0"
 
-foreach ($exe in "larafim-app.exe", "larafim-shim.exe") {
+$executables = "larafim-app.exe", "larafim-shim.exe", "larafim-mcp.exe"
+foreach ($exe in $executables) {
     if (-not (Test-Path (Join-Path $release $exe))) {
         throw "$exe não encontrado em $release. Rode antes: cd app; npx tauri build"
     }
@@ -43,8 +44,9 @@ function Find-SdkTool([string]$name) {
 # ao lado de si) e os ícones em Assets.
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $stage "Assets") | Out-Null
-Copy-Item (Join-Path $release "larafim-app.exe") $stage
-Copy-Item (Join-Path $release "larafim-shim.exe") $stage
+foreach ($exe in $executables) {
+    Copy-Item (Join-Path $release $exe) $stage
+}
 foreach ($icon in "StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png") {
     Copy-Item (Join-Path $icons $icon) (Join-Path $stage "Assets")
 }

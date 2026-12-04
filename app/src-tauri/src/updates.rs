@@ -152,22 +152,43 @@ fn set_installing(app: &AppHandle, installing: bool, progress: Option<u8>, error
 /// antes do instalador começar e é reaberto por ele no fim.
 #[tauri::command]
 pub async fn app_update_install(app: AppHandle) -> Result<(), String> {
+    if reserve_install(&app, None)? {
+        install_reserved(&app, None).await?;
+    }
+    Ok(())
+}
+
+pub(crate) fn reserve_install(app: &AppHandle, expected: Option<&str>) -> Result<bool, String> {
     if crate::packaged::is_packaged() {
         return Err(t!("instalado pela Microsoft Store: a Store atualiza o Larafim"));
     }
-    if snapshot(&app).installing {
-        return Ok(());
+    {
+        let state = app.state::<UpdateState>();
+        let mut status = state.0.lock().unwrap();
+        if status.installing {
+            return Ok(false);
+        }
+        if expected.is_some_and(|version| !status.available || status.latest.as_deref() != Some(version)) {
+            return Err(t!("A versão disponível mudou. Verifique novamente as atualizações."));
+        }
+        status.installing = true;
+        status.progress = None;
+        status.error = None;
     }
-    set_installing(&app, true, None, None);
-    let result = install(&app).await;
+    let _ = app.emit("app:update", snapshot(app));
+    Ok(true)
+}
+
+pub(crate) async fn install_reserved(app: &AppHandle, expected: Option<&str>) -> Result<(), String> {
+    let result = install(app, expected).await;
     if let Err(e) = &result {
         tracing::warn!("atualização do Larafim falhou: {e}");
-        set_installing(&app, false, None, Some(e.clone()));
     }
+    set_installing(app, false, None, result.as_ref().err().cloned());
     result
 }
 
-async fn install(app: &AppHandle) -> Result<(), String> {
+async fn install(app: &AppHandle, expected: Option<&str>) -> Result<(), String> {
     let handle = app.clone();
     let updater = app
         .updater_builder()
@@ -186,6 +207,9 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err(t!("nenhuma versão nova encontrada"));
     };
+    if expected.is_some_and(|version| update.version != version) {
+        return Err(t!("A versão disponível mudou. Verifique novamente as atualizações."));
+    }
     if !is_release_asset(update.download_url.as_str()) {
         return Err(t!("link do instalador fora do repositório oficial"));
     }

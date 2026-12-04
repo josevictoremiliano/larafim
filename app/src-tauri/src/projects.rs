@@ -5,19 +5,13 @@ use larafim_core::t;
 use std::path::PathBuf;
 
 use larafim_core::projects::{detect_any, docroot_options};
-use larafim_core::{ProjectConfig, ProjectView, ProjectsFile};
+use larafim_core::{ProjectConfig, ProjectsFile, ProjectsOverview};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::AppState;
 
 type CmdResult<T> = Result<T, String>;
-
-#[derive(Serialize, Clone)]
-pub struct ProjectsOverview {
-    projects: Vec<ProjectView>,
-    ignored: Vec<PathBuf>,
-}
 
 fn roots(state: &AppState) -> CmdResult<Vec<PathBuf>> {
     Ok(state.config.lock().map_err(|e| e.to_string())?.roots.clone())
@@ -26,7 +20,7 @@ fn roots(state: &AppState) -> CmdResult<Vec<PathBuf>> {
 fn overview(state: &AppState) -> CmdResult<ProjectsOverview> {
     let roots = roots(state)?;
     let store = state.projects.lock().map_err(|e| e.to_string())?;
-    Ok(ProjectsOverview { projects: store.views(&roots), ignored: store.ignored.clone() })
+    Ok(store.overview(&roots))
 }
 
 /// Aplica uma mudança no cadastro, grava em disco e avisa as janelas.
@@ -58,11 +52,9 @@ pub async fn list_projects(state: State<'_, AppState>) -> CmdResult<ProjectsOver
     let state = state.inner();
     let roots = roots(state)?;
     let store = state.projects.lock().map_err(|e| e.to_string())?.clone();
-    let ignored = store.ignored.clone();
-    let projects = tauri::async_runtime::spawn_blocking(move || store.views(&roots))
+    tauri::async_runtime::spawn_blocking(move || store.overview(&roots))
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(ProjectsOverview { projects, ignored })
+        .map_err(|e| e.to_string())
 }
 
 /// Define os domínios extras (aliases) do projeto e atualiza rotas e hosts.
@@ -102,11 +94,8 @@ pub fn import_all(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Proje
 
 #[tauri::command]
 pub fn save_project(app: AppHandle, state: State<'_, AppState>, config: ProjectConfig) -> CmdResult<ProjectsOverview> {
-    // `online` é controlado só pelo interruptor (set_project_online).
     let mut config = config;
-    // `online` e `database` são controlados pelos próprios comandos.
-    {
-        let store = state.projects.lock().map_err(|e| e.to_string())?;
+    let data = change(&app, &state, |store, _| {
         let existing = store.find(&config.path);
         config.online = existing.is_some_and(|p| p.online);
         config.database = existing.and_then(|p| p.database.clone());
@@ -123,23 +112,60 @@ pub fn save_project(app: AppHandle, state: State<'_, AppState>, config: ProjectC
         if config.aliases.is_empty() {
             config.aliases = existing.map(|p| p.aliases.clone()).unwrap_or_default();
         }
-    }
-    let data = change(&app, &state, |store, _| store.upsert(config))?;
+        store.upsert(config)
+    })?;
     crate::server::after_change(&app, true);
+    Ok(data)
+}
+
+pub(crate) fn add_project(app: &AppHandle, state: &AppState, config: ProjectConfig) -> CmdResult<ProjectsOverview> {
+    let data = change(app, state, |store, _| {
+        let canonical = config.path.canonicalize().map_err(|error| larafim_core::Error::io(&config.path, error))?;
+        if store.projects.iter().any(|project| {
+            larafim_core::store::same_path(&project.path, &config.path)
+                || project.path.canonicalize().is_ok_and(|path| larafim_core::store::same_path(&path, &canonical))
+        }) {
+            return Err(larafim_core::Error::Invalid(t!("projeto já cadastrado")));
+        }
+        store.upsert(config)
+    })?;
+    crate::server::after_change(app, true);
+    Ok(data)
+}
+
+pub(crate) fn patch_project(
+    app: &AppHandle, state: &AppState, path: &std::path::Path,
+    patch: impl FnOnce(&mut ProjectConfig) -> larafim_core::Result<()>,
+) -> CmdResult<ProjectsOverview> {
+    let data = change(app, state, |store, _| {
+        let mut config = store.find(path).cloned()
+            .ok_or_else(|| larafim_core::Error::Invalid(t!("projeto não encontrado")))?;
+        patch(&mut config)?;
+        store.upsert(config)
+    })?;
+    crate::server::after_change(app, true);
     Ok(data)
 }
 
 /// Tira do Larafim. Os arquivos do projeto não são apagados.
 #[tauri::command]
 pub fn remove_project(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> CmdResult<ProjectsOverview> {
-    // Projeto fora da lista não pode deixar processos (Vite, filas, Reverb) para trás.
-    tauri::Manager::state::<crate::server::ServerState>(&app).dev.stop(&crate::server::dev_key(&path));
-    crate::tools::stop_workers(&app, &path);
-    let data = change(&app, &state, |store, roots| {
+    remove_checked(&app, &state, path, |_| Ok(()))
+}
+
+pub(crate) fn remove_checked(
+    app: &AppHandle, state: &AppState, path: PathBuf,
+    check: impl FnOnce(Option<&ProjectConfig>) -> larafim_core::Result<()>,
+) -> CmdResult<ProjectsOverview> {
+    let data = change(app, state, |store, roots| {
+        check(store.find(&path))?;
         store.remove(&path, roots);
         Ok(())
     })?;
-    crate::server::after_change(&app, false);
+    // Projeto fora da lista não pode deixar processos (Vite, filas, Reverb) para trás.
+    tauri::Manager::state::<crate::server::ServerState>(app).dev.stop(&crate::server::dev_key(&path));
+    crate::tools::stop_workers(app, &path);
+    crate::server::after_change(app, false);
     Ok(data)
 }
 

@@ -3,6 +3,7 @@
 
 use larafim_core::t;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,11 +23,13 @@ const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const VC_REDIST_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
 /// Estado do PHP: catálogo em cache e instalações em andamento.
+type RunningInstall = (Arc<AtomicBool>, Option<String>);
+
 #[derive(Default)]
 pub struct PhpState {
     catalog: Mutex<Option<(Instant, Vec<CatalogEntry>)>>,
     /// minor → sinal de cancelamento
-    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    running: Mutex<HashMap<String, RunningInstall>>,
 }
 
 /// Uma linha da tabela de versões (uma por minor).
@@ -137,6 +140,8 @@ struct ProgressEvent {
 #[derive(Clone, Serialize)]
 struct DoneEvent {
     minor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
     ok: bool,
     version: Option<String>,
     error: Option<String>,
@@ -148,6 +153,10 @@ struct DoneEvent {
 /// chega pelos eventos `php:progress` e `php:done`.
 #[tauri::command]
 pub async fn php_install(app: AppHandle, php_state: State<'_, PhpState>, minor: String) -> CmdResult<()> {
+    php_install_tracked(app, php_state, minor, None).await
+}
+
+pub(crate) async fn php_install_tracked(app: AppHandle, php_state: State<'_, PhpState>, minor: String, operation_id: Option<String>) -> CmdResult<()> {
     let entry = catalog(&php_state, false)
         .await?
         .into_iter()
@@ -160,7 +169,7 @@ pub async fn php_install(app: AppHandle, php_state: State<'_, PhpState>, minor: 
         if running.contains_key(&minor) {
             return Err(t!("o PHP {minor} já está sendo instalado", minor = minor));
         }
-        running.insert(minor.clone(), cancel.clone());
+        running.insert(minor.clone(), (cancel.clone(), operation_id.clone()));
     }
 
     tauri::async_runtime::spawn(async move {
@@ -187,10 +196,10 @@ pub async fn php_install(app: AppHandle, php_state: State<'_, PhpState>, minor: 
 
         app.state::<PhpState>().running.lock().unwrap().remove(&minor);
         let event = match result {
-            Ok(p) => DoneEvent { minor, ok: true, version: Some(p.version), error: None, code: None },
+            Ok(p) => DoneEvent { minor, operation_id, ok: true, version: Some(p.version), error: None, code: None },
             Err(e) => {
                 tracing::warn!("instalação do PHP falhou: {e}");
-                DoneEvent { minor, ok: false, version: None, error: Some(e.to_string()), code: Some(e.code().into()) }
+                DoneEvent { minor, operation_id, ok: false, version: None, error: Some(e.to_string()), code: Some(e.code().into()) }
             }
         };
         let _ = app.emit("php:done", event);
@@ -202,19 +211,52 @@ pub async fn php_install(app: AppHandle, php_state: State<'_, PhpState>, minor: 
 
 #[tauri::command]
 pub fn php_cancel(php_state: State<'_, PhpState>, minor: String) {
-    if let Some(flag) = php_state.running.lock().unwrap().get(&minor) {
+    cancel_if_running(&php_state, &minor);
+}
+
+pub(crate) fn cancel_if_running(state: &PhpState, minor: &str) -> bool {
+    if let Some((flag, _)) = state.running.lock().unwrap().get(minor) {
         flag.store(true, Ordering::Relaxed);
+        true
+    } else { false }
+}
+
+pub(crate) fn php_cancel_tracked(state: &PhpState, minor: &str, operation_id: &str) -> bool {
+    if let Some((flag, Some(id))) = state.running.lock().unwrap().get(minor)
+        && id == operation_id
+    {
+        flag.store(true, Ordering::Relaxed);
+        return true;
     }
+    false
+}
+
+pub(crate) struct PhpReservation<'a> { state: &'a PhpState, minor: String }
+impl Drop for PhpReservation<'_> {
+    fn drop(&mut self) { self.state.running.lock().unwrap().remove(&self.minor); }
+}
+pub(crate) fn reserve_php<'a>(state: &'a PhpState, minor: &str) -> CmdResult<PhpReservation<'a>> {
+    let mut running = state.running.lock().unwrap();
+    if running.contains_key(minor) { return Err(t!("espere a instalação terminar")); }
+    running.insert(minor.to_owned(), (Arc::new(AtomicBool::new(false)), None));
+    Ok(PhpReservation { state, minor: minor.to_owned() })
 }
 
 #[tauri::command]
 pub async fn php_remove(app: AppHandle, state: State<'_, AppState>, php_state: State<'_, PhpState>, minor: String) -> CmdResult<()> {
-    if php_state.running.lock().unwrap().contains_key(&minor) {
-        return Err(t!("espere a instalação terminar"));
-    }
-    php::remove_minor(&state.paths, &minor).map_err(|e| e.to_string())?;
+    php_remove_if(&state, &php_state, &minor, |_| Ok::<(), String>(()))?;
     emit_updates(&app).await;
     crate::server::after_change(&app, false);
+    Ok(())
+}
+
+pub(crate) fn php_remove_if<E>(state: &AppState, php_state: &PhpState, minor: &str, check: impl FnOnce(&[InstalledPhp]) -> Result<(), E>) -> Result<(), E>
+where E: From<String> {
+    let running = php_state.running.lock().unwrap();
+    if running.contains_key(minor) { return Err(t!("espere a instalação terminar").into()); }
+    let versions: Vec<_> = installed(state).into_iter().filter(|p| p.minor == minor).collect();
+    check(&versions)?;
+    php::remove_minor(&state.paths, minor).map_err(|e| E::from(e.to_string()))?;
     Ok(())
 }
 
@@ -235,10 +277,13 @@ pub fn php_extensions(state: State<'_, AppState>, version: String) -> CmdResult<
 #[tauri::command]
 pub fn php_set_extension(
     state: State<'_, AppState>,
+    php_state: State<'_, PhpState>,
     version: String,
     name: String,
     enabled: bool,
 ) -> CmdResult<Vec<ini::Extension>> {
+    let p = find_installed(&state, &version)?;
+    let _reservation = reserve_php(&php_state, &p.minor)?;
     let p = find_installed(&state, &version)?;
     let text = ini::read(&p.ini()).map_err(|e| e.to_string())?;
     let ext_dir = p.dir.join("ext");
@@ -264,7 +309,9 @@ pub fn php_deprecations(state: State<'_, AppState>, version: String) -> CmdResul
 /// Mostra ou esconde os avisos de obsolescência (só quando a pessoa pede:
 /// o Larafim não mexe sozinho no `php.ini` de uma versão já instalada).
 #[tauri::command]
-pub fn php_set_deprecations(state: State<'_, AppState>, version: String, show: bool) -> CmdResult<bool> {
+pub fn php_set_deprecations(state: State<'_, AppState>, php_state: State<'_, PhpState>, version: String, show: bool) -> CmdResult<bool> {
+    let p = find_installed(&state, &version)?;
+    let _reservation = reserve_php(&php_state, &p.minor)?;
     let p = find_installed(&state, &version)?;
     let text = ini::read(&p.ini()).map_err(|e| e.to_string())?;
     let updated = ini::set_deprecations(&text, show);
@@ -274,6 +321,13 @@ pub fn php_set_deprecations(state: State<'_, AppState>, version: String, show: b
     }
     Ok(ini::deprecations_shown(&updated))
 }
+
+pub(crate) fn php_paths(state: &AppState, version: &str) -> CmdResult<(PathBuf, PathBuf)> {
+    let php = find_installed(state, version)?;
+    Ok((php.ini(), php.dir))
+}
+
+pub(crate) fn vc_redist_url() -> &'static str { VC_REDIST_URL }
 
 /// Abre o `php.ini` no editor padrão do Windows.
 #[tauri::command]
@@ -347,7 +401,7 @@ pub async fn php_match(
 }
 
 /// Avisa as janelas quantas atualizações existem (badge na barra de ferramentas).
-async fn emit_updates(app: &AppHandle) {
+pub(crate) async fn emit_updates(app: &AppHandle) {
     let state = app.state::<AppState>();
     let php_state = app.state::<PhpState>();
     let cat = catalog(&php_state, false).await;
@@ -370,4 +424,31 @@ pub fn start_update_checker(app: AppHandle) {
             tokio::time::sleep(UPDATE_CHECK_EVERY).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tracked_cancel_tests {
+    use super::*;
+    #[test]
+    fn reservation_blocks_other_operations_and_releases_on_drop() {
+        let state = PhpState::default();
+        let guard = reserve_php(&state, "8.4").unwrap();
+        assert!(reserve_php(&state, "8.4").is_err());
+        assert!(reserve_php(&state, "8.3").is_ok());
+        drop(guard);
+        assert!(reserve_php(&state, "8.4").is_ok());
+    }
+    #[test]
+    fn cancels_only_matching_operation() {
+        let state = PhpState::default();
+        let flag = Arc::new(AtomicBool::new(false));
+        state.running.lock().unwrap().insert("1".into(), (flag.clone(), None));
+        assert!(!php_cancel_tracked(&state, "1", "id"));
+        assert!(!flag.load(Ordering::Relaxed));
+        state.running.lock().unwrap().insert("1".into(), (flag.clone(), Some("id".into())));
+        assert!(!php_cancel_tracked(&state, "1", "other"));
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(php_cancel_tracked(&state, "1", "id"));
+        assert!(flag.load(Ordering::Relaxed));
+    }
 }

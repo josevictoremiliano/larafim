@@ -59,6 +59,12 @@ function collectKeys() {
     if (cut >= 0) src = src.slice(0, cut);
     src = src.replace(/^\s*\/\/.*$/gm, ""); // comentários (exemplos de uso)
     for (const m of src.matchAll(/\b(?:t!|tr|tf)\(\s*"((?:\\.|[^"\\])*)"/g)) add(unquote('"', m[1]), f);
+    if (f.includes("mcp_bridge")) {
+      for (const m of src.matchAll(/\btools\.add(?:_task|_cancellable_task)?\(\s*"[^"]+"\s*,\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"/g)) {
+        add(unquote('"', m[1]), f);
+        add(unquote('"', m[2]), f);
+      }
+    }
   }
   return keys;
 }

@@ -213,18 +213,28 @@ pub fn install_shims(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Te
 /// Liga/desliga os atalhos no PATH do usuário (não precisa de administrador).
 #[tauri::command]
 pub fn set_shims_in_path(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> CmdResult<TerminalStatus> {
-    let bin = state.paths.bin_dir();
-    if enabled {
-        install(&app, &bin)?;
-    }
+    set_shims_in_path_if(app, &state, enabled, |_, _| Ok(()))
+}
+
+static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn user_path_snapshot(state: &AppState) -> (PathBuf, String) {
+    (state.paths.bin_dir(), reg::user_path())
+}
+
+pub(crate) fn set_shims_in_path_if<E>(app: AppHandle, state: &AppState, enabled: bool, check: impl FnOnce(&Path, &str) -> Result<(), E>) -> Result<TerminalStatus, E>
+where E: From<String> {
+    let _guard = PATH_LOCK.lock().unwrap();
+    let (bin, current) = user_path_snapshot(state);
+    check(&bin, &current)?;
+    if enabled { install(&app, &bin).map_err(E::from)?; }
     let bin_s = bin.display().to_string();
-    let current = reg::user_path();
     let updated = if enabled { path_with(&current, &bin_s) } else { path_without(&current, &bin_s) };
     if updated != current {
-        reg::set_user_path(&updated).map_err(|e| t!("não foi possível alterar o PATH: {e}", e = e))?;
+        reg::set_user_path(&updated).map_err(|e| E::from(t!("não foi possível alterar o PATH: {e}", e = e)))?;
         tracing::info!(enabled, "PATH do usuário alterado");
     }
-    Ok(status(&app, &state))
+    Ok(status(&app, state))
 }
 
 /// Qual PHP o terminal usaria numa pasta (mesma regra dos atalhos).

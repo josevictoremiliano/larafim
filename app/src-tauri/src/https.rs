@@ -166,22 +166,20 @@ pub async fn https_configure(app: AppHandle, enabled: bool, port: u16) -> CmdRes
         return Err(t!("porta inválida"));
     }
     {
-        let c = app.state::<AppState>().config.lock().unwrap().clone();
-        if port == c.http_port {
+        let state = app.state::<AppState>();
+        let mut current = state.config.lock().unwrap();
+        if port == current.http_port {
             return Err(t!("a porta {port} já é a do HTTP", port = port));
         }
-    }
-    if enabled {
-        let tld = app.state::<AppState>().config.lock().unwrap().tld.clone();
-        load_or_create_ca(&app, &tld)?;
-    }
-    {
-        let state = app.state::<AppState>();
-        let mut c = state.config.lock().unwrap();
-        c.https = enabled;
-        c.https_port = port;
-        c.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
-        let _ = app.emit("config-changed", &*c);
+        if enabled {
+            load_or_create_ca(&app, &current.tld)?;
+        }
+        let mut next = current.clone();
+        next.https = enabled;
+        next.https_port = port;
+        next.save(&state.paths.config_file()).map_err(|e| e.to_string())?;
+        *current = next;
+        let _ = app.emit("config-changed", &*current);
     }
     crate::server::refresh(&app).await.map_err(|e| e.message)?;
     Ok(())

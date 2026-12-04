@@ -29,9 +29,10 @@ cargo clippy --workspace --all-targets -- -D warnings         # lint (o CI exige
 node scripts/i18n.mjs check                                   # traduções
 ```
 
-Antes do primeiro `cargo test`/`cargo clippy`, o app precisa de duas coisas que o Tauri embute na
-compilação: a interface compilada (`npm run build` em `app/`) e o
-`cargo build -p larafim-shim --release`. O `npm run tauri dev`/`build` já faz isso sozinho.
+Antes do primeiro `cargo test`/`cargo clippy`, compile a interface (`npm run build` em `app/`) e os
+executáveis que acompanham o app (`cargo build -p larafim-shim -p larafim-mcp --release` na raiz).
+`npm run tauri dev` compila os auxiliares antes de abrir o aplicativo. `npx tauri build` inclui esses
+executáveis no instalador.
 
 ## Variáveis de ambiente
 

@@ -37,6 +37,9 @@ pub struct AppConfig {
     pub check_updates: bool,
     /// Logs detalhados (nível debug) para investigar um problema.
     pub debug_log: bool,
+    /// Canal local do MCP ligado. Desligado por padrão: o assistente de IA só
+    /// alcança o app depois que a pessoa liga em Configurações › MCP.
+    pub mcp_enabled: bool,
     pub onboarding_done: bool,
     /// Minor do PHP usado no terminal fora de projetos ("8.4"). Vazio = mais novo instalado.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,6 +144,7 @@ impl Default for AppConfig {
             keep_in_tray: true,
             check_updates: true,
             debug_log: false,
+            mcp_enabled: false,
             onboarding_done: false,
             default_php: None,
             db_version: None,

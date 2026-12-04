@@ -14,11 +14,15 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 larafim-core.workspace = true
+larafim-mcp = { path = "../../crates/larafim-mcp" }
 larafim-runtimes.workspace = true
 larafim-server.workspace = true
 tokio = { version = "1", features = ["time", "sync"] }
 semver = "1"
+sha2 = "0.11"
 base64 = "0.23"
+getrandom = "0.4"
+percent-encoding = "2"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

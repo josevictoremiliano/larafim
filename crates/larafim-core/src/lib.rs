@@ -17,6 +17,6 @@ pub mod store;
 
 pub use config::{AppConfig, DbConnection, RedisConfig, Theme};
 pub use projects::{DetectedProject, ProjectKind};
-pub use store::{ProjectConfig, ProjectStatus, ProjectView, ProjectsFile};
+pub use store::{ProjectConfig, ProjectStatus, ProjectView, ProjectsFile, ProjectsOverview};
 pub use error::{Error, Result};
 pub use paths::Paths;

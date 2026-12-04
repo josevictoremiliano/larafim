@@ -44,6 +44,8 @@ struct CreateJob {
     retried: bool,
     /// Já passou do `create-project`: rodando Git, Pest, Boost.
     in_setup: bool,
+    /// O processo foi interrompido antes de terminar.
+    cancelled: bool,
     /// Etapas extras que faltam, em ordem.
     next: Vec<Stage>,
     /// Número do último processo das etapas extras (para a chave).
@@ -194,7 +196,7 @@ pub async fn open_mailpit(app: AppHandle) -> CmdResult<()> {
     app.opener().open_url(mail_url(&app), None::<&str>).map_err(|e| e.to_string())
 }
 
-fn mail_changes(kind: &str) -> Vec<EnvChange> {
+pub(crate) fn mail_changes(kind: &str) -> Vec<EnvChange> {
     match kind {
         "mailpit" => vec![
             EnvChange::set("MAIL_MAILER", "smtp"),
@@ -216,6 +218,12 @@ pub fn project_mail_preview(path: PathBuf, kind: String) -> CmdResult<Vec<DiffLi
 /// Liga o projeto ao Mailpit (ajusta o .env com cópia) ou desvincula.
 #[tauri::command]
 pub async fn project_mail_apply(app: AppHandle, path: PathBuf, kind: String) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_mail_apply_locked(app, &guard, kind).await
+}
+
+pub(crate) async fn project_mail_apply_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, kind: String) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
     if kind == "mailpit" {
         start_mailpit(&app).await?;
         if envfile::env_path(&path).exists() {
@@ -226,6 +234,30 @@ pub async fn project_mail_apply(app: AppHandle, path: PathBuf, kind: String) -> 
         return Err(t!("serviço de e-mail desconhecido: {kind}", kind = kind));
     }
     update_project(&app, &path, |p| p.mail = (kind == "mailpit").then_some(kind.clone()))
+}
+
+/// Confere a prévia pelo mesmo handle antes de alterar o arquivo ou iniciar o servi?o.
+pub(crate) async fn project_mail_apply_if_matches(
+    app: AppHandle,
+    guard: &crate::project_env::ProjectEnvGuard,
+    kind: &str,
+    matches: impl FnOnce(&str, &str) -> bool,
+) -> CmdResult<bool> {
+    if kind != "mailpit" {
+        return Err(t!("serviço de e-mail desconhecido: {kind}", kind = kind));
+    }
+    let path = guard.path();
+    if !envfile::env_path(path).is_file() {
+        return Err(t!("o projeto não tem arquivo .env"));
+    }
+    let applied = envfile::write_if_matches(path, &mail_changes(kind), matches).map_err(|e| e.to_string())?;
+    if applied.is_none() {
+        return Ok(false);
+    }
+    env_changed(&app, path);
+    start_mailpit(&app).await?;
+    update_project(&app, path, |p| p.mail = Some(kind.to_string()))?;
+    Ok(true)
 }
 
 // ================= Logs =================
@@ -250,6 +282,55 @@ fn safe_log(project: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(log_dir(project).join(name))
 }
 
+// O caminho é conferido no handle após a abertura.
+#[cfg(windows)]
+fn open_log_checked_mode(project: &Path, name: &str, write: bool) -> CmdResult<std::fs::File> {
+    use std::os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle};
+    use std::os::windows::ffi::OsStringExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFinalPathNameByHandleW(handle: *mut std::ffi::c_void, path: *mut u16, size: u32, flags: u32) -> u32;
+    }
+    const REPARSE: u32 = 0x400;
+    const OPEN_REPARSE: u32 = 0x0020_0000;
+    let root = project.canonicalize().map_err(|e| e.to_string())?;
+    let chosen = log_dir(&root);
+    let relative = chosen.strip_prefix(&root).map_err(|_| t!("pasta de logs inválida"))?;
+    let mut component = root.clone();
+    for part in relative.components() {
+        component.push(part);
+        if std::fs::symlink_metadata(&component).map_err(|e| e.to_string())?.file_attributes() & REPARSE != 0 {
+        return Err(t!("pasta de logs inválida"));
+        }
+    }
+    let path = safe_log(&root, name)?;
+    let file = std::fs::OpenOptions::new().read(true).write(write).custom_flags(OPEN_REPARSE).open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.file_attributes() & REPARSE != 0 {
+        return Err(t!("arquivo de log inválido"));
+    }
+    let handle = file.as_raw_handle();
+    // SAFETY: handle is owned by file; the second call writes within the allocated buffer.
+    let length = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, 0) };
+    if length == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+    let mut buffer = vec![0u16; length as usize + 1];
+    let count = unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+    if count == 0 || count as usize >= buffer.len() { return Err(t!("arquivo de log inválido")); }
+    buffer.truncate(count as usize);
+    let final_path = PathBuf::from(std::ffi::OsString::from_wide(&buffer));
+    if !final_path.starts_with(&root) { return Err(t!("arquivo de log inválido")); }
+    Ok(file)
+}
+
+#[cfg(not(windows))]
+fn open_log_checked_mode(_: &Path, _: &str, _: bool) -> CmdResult<std::fs::File> {
+    Err("Leitura segura de logs disponível apenas no Windows".into())
+}
+
+fn open_log_checked(project: &Path, name: &str) -> CmdResult<std::fs::File> {
+    open_log_checked_mode(project, name, false)
+}
+
 #[tauri::command]
 pub fn log_files(path: PathBuf) -> Vec<LogFile> {
     let mut list: Vec<LogFile> = std::fs::read_dir(log_dir(&path))
@@ -257,9 +338,10 @@ pub fn log_files(path: PathBuf) -> Vec<LogFile> {
             r.flatten()
                 .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
                 .filter_map(|e| {
-                    let m = e.metadata().ok()?;
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let m = open_log_checked(&path, &name).ok()?.metadata().ok()?;
                     Some(LogFile {
-                        name: e.file_name().to_string_lossy().to_string(),
+                        name,
                         size: m.len(),
                         modified: m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs(),
                     })
@@ -284,8 +366,7 @@ pub struct LogChunk {
 #[tauri::command]
 pub fn log_read(path: PathBuf, name: String, offset: Option<u64>) -> CmdResult<LogChunk> {
     const FIRST: u64 = 256 * 1024;
-    let file = safe_log(&path, &name)?;
-    let mut f = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+    let mut f = open_log_checked(&path, &name)?;
     let size = f.metadata().map_err(|e| e.to_string())?.len();
     let (start, reset) = match offset {
         Some(o) if o <= size => (o, false),
@@ -302,8 +383,54 @@ pub fn log_read(path: PathBuf, name: String, offset: Option<u64>) -> CmdResult<L
 /// Esvazia o arquivo de log (a pessoa confirma antes).
 #[tauri::command]
 pub fn log_clear(path: PathBuf, name: String) -> CmdResult<()> {
-    let file = safe_log(&path, &name)?;
-    std::fs::write(&file, b"").map_err(|e| e.to_string())
+    log_clear_if_matches(&path, &name, |_| Ok(()))
+}
+
+#[derive(Serialize)]
+pub(crate) struct LogSnapshot {
+    volume: u32,
+    file_id: u64,
+    pub(crate) bytes: u64,
+    modified: u64,
+}
+
+#[cfg(windows)]
+fn log_snapshot(file: &std::fs::File) -> CmdResult<LogSnapshot> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: o handle pertence ao arquivo aberto e o buffer tem o tipo exigido.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(t!("arquivo de log inválido"));
+    }
+    let parts = |high, low| (u64::from(high) << 32) | u64::from(low);
+    Ok(LogSnapshot {
+        volume: info.dwVolumeSerialNumber,
+        file_id: parts(info.nFileIndexHigh, info.nFileIndexLow),
+        bytes: parts(info.nFileSizeHigh, info.nFileSizeLow),
+        modified: parts(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime),
+    })
+}
+
+#[cfg(not(windows))]
+fn log_snapshot(_: &std::fs::File) -> CmdResult<LogSnapshot> {
+    Err(t!("só no Windows"))
+}
+
+pub(crate) fn log_clear_preview(path: &Path, name: &str) -> CmdResult<LogSnapshot> {
+    log_snapshot(&open_log_checked(path, name)?)
+}
+
+pub(crate) fn log_clear_if_matches<E: From<String>>(
+    path: &Path, name: &str, check: impl FnOnce(&LogSnapshot) -> Result<(), E>,
+) -> Result<(), E> {
+    let file = open_log_checked_mode(path, name, true)?;
+    check(&log_snapshot(&file)?)?;
+    file.set_len(0).map_err(|e| e.to_string())
+        .map_err(E::from)
 }
 
 #[tauri::command]
@@ -317,6 +444,32 @@ pub fn log_open(app: AppHandle, path: PathBuf, name: String) -> CmdResult<()> {
 
 /// `php artisan config:clear` se o projeto tiver a configuração em cache
 /// (`bootstrap/cache/config.php`): com o cache, o Laravel ignora o `.env`.
+#[cfg(all(test, windows))]
+mod log_safety_tests {
+    use super::*;
+    #[test]
+    fn incremental_read_and_unsafe_name() {
+        let root = std::env::temp_dir().join(format!("larafim-log-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::write(root.join("logs").join("app.log"), b"abcdef").unwrap();
+        let part = log_read(root.clone(), "app.log".into(), Some(3)).unwrap();
+        assert_eq!(part.text, "def");
+        assert_eq!(part.offset, 6);
+        assert!(log_read(root.clone(), "../secret.log".into(), None).is_err());
+        assert!(log_clear(root.clone(), "../secret.log".into()).is_err());
+        let preview = log_clear_preview(&root, "app.log").unwrap();
+        let path = root.join("logs").join("app.log");
+        std::fs::write(&path, b"abcdefghi").unwrap();
+        assert!(log_clear_if_matches::<String>(&root, "app.log", |current| {
+            if preview.bytes == current.bytes { Ok(()) } else { Err("prévia vencida".into()) }
+        }).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcdefghi");
+        log_clear(root.clone(), "app.log".into()).unwrap();
+        assert_eq!(std::fs::metadata(root.join("logs").join("app.log")).unwrap().len(), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 fn clear_config_cache(app: &AppHandle, path: &Path) {
     if !path.join("artisan").is_file() || !path.join("bootstrap").join("cache").join("config.php").is_file() {
         return;
@@ -432,9 +585,9 @@ pub(crate) fn run_install(
 
 #[derive(Serialize)]
 pub struct RunResult {
-    ok: bool,
+    pub(crate) ok: bool,
     output: String,
-    millis: u64,
+    pub(crate) millis: u64,
 }
 
 /// Roda um programa sem janela, juntando stdout e stderr (até 256 KB cada) e
@@ -496,6 +649,12 @@ fn run_captured(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)],
 /// ação fechada do Composer, com o PHP do projeto, sem shell e com tempo limite.
 #[tauri::command]
 pub async fn project_run(app: AppHandle, path: PathBuf, tool: String, command: String) -> CmdResult<RunResult> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_run_locked(app, &guard, tool, command).await
+}
+
+pub(crate) async fn project_run_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, tool: String, command: String) -> CmdResult<RunResult> {
+    let path = guard.path().to_path_buf();
     let view = view_of(&app, &path)?;
     let paths = app.state::<AppState>().paths.clone();
     let installed = rphp::list_installed(&paths.php_dir());
@@ -699,6 +858,12 @@ pub fn has_reverb(path: PathBuf) -> bool {
 /// usando o PHP e o Composer do Larafim. Altera composer.json, rotas e .env.
 #[tauri::command]
 pub async fn project_install_reverb(app: AppHandle, path: PathBuf) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_install_reverb_locked(app, &guard).await
+}
+
+pub(crate) async fn project_install_reverb_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
     if reverb::is_installed(&path) {
         return Ok(());
     }
@@ -978,6 +1143,12 @@ async fn start_reverb(app: &AppHandle, view: &ProjectView) -> Result<(), String>
 /// Liga o Reverb do projeto: escolhe a porta, ajusta o `.env` (com cópia),
 /// marca para ligar junto com o projeto e já inicia.
 async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let guard = crate::project_env::lock(path).await?;
+    reverb_enable_locked(app, &guard).await
+}
+
+async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> Result<(), String> {
+    let path = guard.path();
     let mut view = view_of(app, path)?;
     if view.kind != ProjectKind::Laravel {
         return Err(t!("workers só existem em projetos Laravel"));
@@ -1050,7 +1221,15 @@ pub fn xdebug_info(app: AppHandle, version: String) -> CmdResult<XdebugInfo> {
 /// versão são reiniciados para valer na próxima requisição.
 #[tauri::command]
 pub async fn xdebug_set(app: AppHandle, version: String, enabled: bool) -> CmdResult<XdebugInfo> {
+    xdebug_set_if(app, version, enabled, |_| Ok(())).await
+}
+
+pub(crate) async fn xdebug_set_if(app: AppHandle, version: String, enabled: bool, check: impl FnOnce(&rphp::InstalledPhp) -> Result<(), String>) -> CmdResult<XdebugInfo> {
     let php = installed_php(&app, &version)?;
+    let state = app.state::<crate::php::PhpState>();
+    let _reservation = crate::php::reserve_php(&state, &php.minor)?;
+    let php = installed_php(&app, &version)?;
+    check(&php)?;
     if enabled && !tools::xdebug_state(&php).downloaded {
         let client = http_client().map_err(|e| e.to_string())?;
         tools::ensure_xdebug(&client, &php).await.map_err(|e| e.to_string())?;
@@ -1058,25 +1237,25 @@ pub async fn xdebug_set(app: AppHandle, version: String, enabled: bool) -> CmdRe
     tools::set_xdebug(&php, enabled).map_err(|e| e.to_string())?;
     app.state::<ServerState>().restart_php().await;
     tracing::info!(version, enabled, "Xdebug alterado");
-    xdebug_info(app, version)
+    xdebug_info(app.clone(), version)
 }
 
 // ================= Projeto Laravel novo =================
 
 #[derive(Deserialize)]
 pub struct NewLaravel {
-    name: String,
-    root: PathBuf,
-    php: String,
+    pub(crate) name: String,
+    pub(crate) root: PathBuf,
+    pub(crate) php: String,
     /// Id de um item de `LARAVEL_KITS` ("none", "react"…).
-    kit: String,
+    pub(crate) kit: String,
     /// Versão do starter kit com times (branch `teams`).
     #[serde(default)]
-    teams: bool,
+    pub(crate) teams: bool,
     /// "sqlite" ou "mariadb"
-    database: String,
+    pub(crate) database: String,
     #[serde(flatten)]
-    extras: Extras,
+    pub(crate) extras: Extras,
 }
 
 /// Opções extras, as mesmas do `laravel new` (e do Herd).
@@ -1084,13 +1263,13 @@ pub struct NewLaravel {
 pub struct Extras {
     /// Repositório Git com um commit por etapa.
     #[serde(default)]
-    git: bool,
+    pub(crate) git: bool,
     /// Pest no lugar do PHPUnit (testes convertidos).
     #[serde(default)]
-    pest: bool,
+    pub(crate) pest: bool,
     /// Laravel Boost (diretrizes e MCP para assistentes de IA).
     #[serde(default)]
-    boost: bool,
+    pub(crate) boost: bool,
 }
 
 /// Um starter kit do "Novo Laravel". Sempre a versão mais nova do Laravel:
@@ -1374,7 +1553,8 @@ fn retry_key(key: &str) -> String {
 #[tauri::command]
 pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<String> {
     let name = input.name.trim().to_lowercase();
-    let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let valid = larafim_core::safety::is_safe_component(&name)
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if !valid {
         return Err(t!("use só letras, números, - e _ no nome"));
     }
@@ -1404,7 +1584,7 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
     let branch = if input.extras.git { git_branch_or_error()? } else { String::new() };
     // Os atalhos (php, composer, npm) escolhem as versões; LARAFIM_PHP fixa o PHP.
     crate::terminal::ensure_shims(&app)?;
-    let key = format!("create:{}", target.display().to_string().to_lowercase());
+    let key = laravel_key(&target);
     let job = CreateJob {
         path: target.clone(),
         php: input.php.clone(),
@@ -1413,11 +1593,19 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
         with_node,
         retried: false,
         in_setup: false,
+        cancelled: false,
         next: setup_stages(input.extras, with_node, &branch),
         seq: 0,
         warning: None,
     };
-    app.state::<ToolsState>().creating.lock().unwrap().insert(key.clone(), job.clone());
+    {
+        let state = app.state::<ToolsState>();
+        let mut creating = state.creating.lock().unwrap();
+        if creating.values().any(|running| running.ui_key == key) {
+            return Err(t!("já existe uma pasta {name} ali", name = name));
+        }
+        creating.insert(key.clone(), job.clone());
+    }
     let started = start_create(&app, &key, &input.root, create_command(package, &name, with_node), &job);
     if let Err(e) = started {
         app.state::<ToolsState>().creating.lock().unwrap().remove(&key);
@@ -1425,6 +1613,24 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
     }
     tracing::info!(name, kit = kit.id, teams = input.teams, extras = ?input.extras, package, "criando projeto Laravel");
     Ok(key)
+}
+
+pub(crate) fn laravel_key(target: &Path) -> String {
+    format!("create:{}", target.display().to_string().to_lowercase())
+}
+
+pub(crate) fn laravel_task_progress(app: &AppHandle, target: &str) -> Option<serde_json::Value> {
+    let state = app.state::<ToolsState>();
+    let creating = state.creating.lock().ok()?;
+    let job = creating.values().find(|job| {
+        job.ui_key == target || job.path.parent().and_then(|parent| parent.canonicalize().ok())
+            .zip(job.path.file_name()).is_some_and(|(parent, name)| laravel_key(&parent.join(name)) == target)
+    })?;
+    Some(serde_json::json!({
+        "stage": if job.in_setup { "setup" } else { "create" },
+        "retried": job.retried,
+        "setup_step": job.seq,
+    }))
 }
 
 fn start_create(app: &AppHandle, key: &str, cwd: &Path, command: String, job: &CreateJob) -> CmdResult<()> {
@@ -1468,6 +1674,7 @@ struct Created {
     key: String,
     path: PathBuf,
     ok: bool,
+    cancelled: bool,
     error: Option<String>,
     /// Criado, mas uma etapa extra (Git, Pest, Boost) falhou.
     warning: Option<String>,
@@ -1477,6 +1684,7 @@ struct Created {
 /// próxima etapa, tenta de novo (uma vez) ou importa o projeto.
 pub fn on_process_exit(app: &AppHandle, key: &str, code: Option<i32>) {
     let Some(mut job) = app.state::<ToolsState>().creating.lock().unwrap().remove(key) else { return };
+    job.cancelled = code.is_none();
     if !job.in_setup {
         // code None = interrompido (Cancelar): não tenta de novo.
         if code.is_some_and(|c| c != 0)
@@ -1582,6 +1790,7 @@ fn finish(app: &AppHandle, job: CreateJob, outcome: Result<(), String>) {
                 key: job.ui_key.clone(),
                 path: job.path.clone(),
                 ok: result.is_ok(),
+                cancelled: job.cancelled,
                 error: result.err(),
                 warning: job.warning.clone(),
             },

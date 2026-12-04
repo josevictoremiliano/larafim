@@ -375,12 +375,18 @@ struct Progress {
 #[derive(Clone, Serialize)]
 struct Done {
     major: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
     ok: bool,
     error: Option<String>,
 }
 
 #[tauri::command]
 pub async fn maria_install(app: AppHandle, major: String) -> CmdResult<()> {
+    maria_install_tracked(app, major, None).await
+}
+
+pub(crate) async fn maria_install_tracked(app: AppHandle, major: String, operation_id: Option<String>) -> CmdResult<()> {
     let state = app.state::<ServicesState>();
     let entry = catalog(&state, false)
         .await?
@@ -421,7 +427,7 @@ pub async fn maria_install(app: AppHandle, major: String) -> CmdResult<()> {
         }
         .await;
         app.state::<ServicesState>().installing.lock().unwrap().remove(&major);
-        let _ = app.emit("maria:done", Done { major, ok: result.is_ok(), error: result.err().map(|e| e.to_string()) });
+        let _ = app.emit("maria:done", Done { major, operation_id, ok: result.is_ok(), error: result.err().map(|e| e.to_string()) });
         let _ = app.emit("services-changed", ());
     });
     Ok(())
@@ -429,12 +435,20 @@ pub async fn maria_install(app: AppHandle, major: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn maria_remove(app: AppHandle, major: String) -> CmdResult<()> {
+    maria_remove_checked(app, major, |_| Ok(())).await
+}
+
+pub(crate) async fn maria_remove_checked(
+    app: AppHandle, major: String, check: impl FnOnce(&[mariadb::InstalledMaria]) -> CmdResult<()>,
+) -> CmdResult<()> {
     let st = app.state::<ServicesState>().maria.status().await;
     if st.running && st.version.as_deref().is_some_and(|v| v.starts_with(&format!("{major}."))) {
         return Err(t!("desligue o MariaDB antes de remover esta versão"));
     }
     let paths = app.state::<AppState>().paths.clone();
-    for m in mariadb::list_installed(&paths.mariadb_dir()).into_iter().filter(|m| m.major == major) {
+    let targets: Vec<_> = mariadb::list_installed(&paths.mariadb_dir()).into_iter().filter(|m| m.major == major).collect();
+    check(&targets)?;
+    for m in targets {
         std::fs::remove_dir_all(&m.dir).map_err(|e| e.to_string())?;
     }
     // Os dados (data\mariadb\<linha>) ficam: reinstalar recupera os bancos.
@@ -625,6 +639,12 @@ pub fn project_db_preview(app: AppHandle, path: PathBuf, kind: String, own: Opti
 /// ajusta o `.env` (com cópia de segurança). `kind = "none"` só desvincula.
 #[tauri::command]
 pub async fn project_db_apply(app: AppHandle, path: PathBuf, kind: String, own: Option<OwnDb>) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_db_apply_locked(app, &guard, kind, own).await
+}
+
+pub(crate) async fn project_db_apply_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, kind: String, own: Option<OwnDb>) -> CmdResult<()> {
+    let path = guard.path().to_path_buf();
     let mut cfg = project_config(&app, &path)?;
     let env = envfile::env_path(&path);
     // Saindo do servidor próprio: desliga ele (os dados ficam guardados).
@@ -690,6 +710,13 @@ pub async fn project_db_apply(app: AppHandle, path: PathBuf, kind: String, own: 
     {
         let state = app.state::<AppState>();
         let mut store = state.projects.lock().unwrap();
+        // A conexão pode ter sido removida enquanto o serviço era iniciado.
+        if let Some(id) = kind.strip_prefix("external:") {
+            let config = state.config.lock().unwrap();
+            if !config.db_connections.iter().any(|connection| connection.id == id) {
+                return Err(t!("a conexão foi removida durante a operação; confira o banco e o .env"));
+            }
+        }
         if let Some(p) = store.projects.iter_mut().find(|p| same_path(&p.path, &path)) {
             p.database = (kind != "none").then_some(kind.clone());
             if kind != "mariadb-own" {
@@ -705,15 +732,45 @@ pub async fn project_db_apply(app: AppHandle, path: PathBuf, kind: String, own: 
     Ok(())
 }
 
+/// Desvincula sob a mesma trava do cadastro usada para comparar a prévia.
+pub(crate) fn detach_db_if_matches(
+    app: &AppHandle, path: &Path, matches: impl FnOnce(&larafim_core::ProjectConfig) -> bool,
+) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.projects.lock().unwrap();
+    let index = store.projects.iter().position(|p| same_path(&p.path, path)).ok_or_else(|| t!("importe o projeto antes"))?;
+    if store.projects[index].database.as_deref() == Some("mariadb-own") {
+        return Err(t!("desvincule o MariaDB próprio pela interface"));
+    }
+    if !matches(&store.projects[index]) { return Ok(false); }
+    let previous = store.projects[index].clone();
+    store.projects[index].database = None;
+    store.projects[index].db_version = None;
+    store.projects[index].db_port = None;
+    if let Err(error) = store.save(&state.paths.projects_file()) {
+        store.projects[index] = previous;
+        return Err(error.to_string());
+    }
+    let roots = state.config.lock().unwrap().roots.clone();
+    let _ = app.emit("projects-changed", serde_json::json!({ "projects": store.views(&roots), "ignored": store.ignored }));
+    Ok(true)
+}
+
 /// Usado ao criar um projeto novo: liga ao banco sem diálogo.
 pub async fn apply_db(app: &AppHandle, path: &Path, kind: &str) -> Result<(), String> {
     project_db_apply(app.clone(), path.to_path_buf(), kind.to_string(), None).await
 }
 
 #[tauri::command]
-pub fn project_env_undo(app: AppHandle, path: PathBuf) -> CmdResult<()> {
-    envfile::undo(&path).map_err(|e| e.to_string())?;
-    crate::tools::env_changed(&app, &path);
+pub async fn project_env_undo(app: AppHandle, path: PathBuf) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    project_env_undo_locked(app, &guard)
+}
+
+pub(crate) fn project_env_undo_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> CmdResult<()> {
+    let path = guard.path();
+    envfile::undo(path).map_err(|e| e.to_string())?;
+    crate::tools::env_changed(&app, path);
     Ok(())
 }
 
