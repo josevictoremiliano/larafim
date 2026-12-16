@@ -3,6 +3,45 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## v0.4.0
+
+### Monorepos
+
+- **Pacotes do monorepo no painel.** Em projetos com workspaces (npm, yarn, pnpm, bun; Turborepo, Nx,
+  Lerna), a seção **Pacotes** mostra cada pacote com o framework (Next.js, NestJS, Vite…) e **Usar**
+  escolhe qual deles o servidor do Node sobe no domínio.
+
+### Novo projeto Node
+
+- **Tela nova, como a do Novo Laravel:** escolha front-end (Vite com React, Vue, Svelte ou JavaScript
+  puro, Next.js, SvelteKit, Astro) ou back-end (Express, Fastify, Hono, NestJS), a linguagem, o
+  gerenciador de pacotes, a pasta e o Git. Também no menu da bandeja.
+
+### Ações rápidas do Node
+
+- **Um botão por script do `package.json`** (`build`, `test`, `lint`…), rodado com o gerenciador e o
+  Node do projeto, sem abrir terminal. Aparece também em projetos Laravel com Node.
+- **Dependências:** aviso quando falta o `node_modules` ou o lockfile mudou desde a última instalação,
+  com o botão de instalar.
+
+### Docker
+
+- **Seção Docker** para projetos com `compose.yaml` ou `docker-compose.yml`: serviços com situação,
+  portas e logs, e os botões Subir, Parar e Remover contêineres (os volumes nunca são apagados).
+- **Cada projeto escolhe o modo:** só pelos botões, **junto com o projeto** (banco, Redis e afins sobem
+  quando o projeto fica online e param quando ele desliga) ou **tudo no Docker** (o domínio `.offline`
+  vai para o contêiner web).
+- **Porta ocupada** é avisada antes de subir, com o serviço e a porta.
+
+### Assistentes de IA (MCP)
+
+- Novas funções: pacotes do monorepo, criar projeto Node, scripts do Node e Docker (consultar, subir e
+  parar).
+
+### Correções
+
+- `serde_json` atualizado (avisos de segurança RUSTSEC-2026-0649, 0650 e 0659).
+
 ## v0.3.0
 
 ### Assistentes de IA (MCP)
