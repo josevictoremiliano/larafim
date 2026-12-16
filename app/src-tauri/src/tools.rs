@@ -65,7 +65,7 @@ enum Stage {
     BoostScript,
 }
 
-fn view_of(app: &AppHandle, path: &Path) -> Result<ProjectView, String> {
+pub(crate) fn view_of(app: &AppHandle, path: &Path) -> Result<ProjectView, String> {
     crate::server::views(&app.state::<AppState>())
         .into_iter()
         .find(|v| same_path(&v.path, path))
@@ -586,13 +586,37 @@ pub(crate) fn run_install(
 #[derive(Serialize)]
 pub struct RunResult {
     pub(crate) ok: bool,
-    output: String,
+    pub(crate) output: String,
     pub(crate) millis: u64,
 }
 
 /// Roda um programa sem janela, juntando stdout e stderr (até 256 KB cada) e
 /// matando o processo se passar de `timeout`. Devolve (ok, saída sem ANSI).
-fn run_captured(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> (bool, String) {
+pub(crate) fn run_captured(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> (bool, String) {
+    let c = run_split(exe, args, cwd, env, timeout);
+    let mut bytes = c.stdout;
+    bytes.extend(c.stderr);
+    let mut text: String = String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(larafim_server::devserver::strip_ansi)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if c.timed_out {
+        text.push_str(&format!("\n{}", t!("passou de {a} minutos e foi interrompido", a = timeout.as_secs() / 60)));
+    }
+    (c.ok, text.trim().to_string())
+}
+
+/// Saída de um programa com stdout e stderr separados (para ler JSON).
+pub(crate) struct Captured {
+    pub(crate) ok: bool,
+    pub(crate) timed_out: bool,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+}
+
+/// Como `run_captured`, sem juntar as saídas. Falha ao abrir vira `stderr`.
+pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> Captured {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -606,7 +630,7 @@ fn run_captured(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)],
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return (false, e.to_string()),
+        Err(e) => return Captured { ok: false, timed_out: false, stdout: Vec::new(), stderr: e.to_string().into_bytes() },
     };
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -632,17 +656,7 @@ fn run_captured(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)],
             Err(_) => break (false, false),
         }
     };
-    let mut bytes = out.join().unwrap_or_default();
-    bytes.extend(err.join().unwrap_or_default());
-    let mut text: String = String::from_utf8_lossy(&bytes)
-        .lines()
-        .map(larafim_server::devserver::strip_ansi)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if timed_out {
-        text.push_str(&format!("\n{}", t!("passou de {a} minutos e foi interrompido", a = timeout.as_secs() / 60)));
-    }
-    (ok, text.trim().to_string())
+    Captured { ok, timed_out, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() }
 }
 
 /// Ação rápida do painel: `php artisan …` (botão ou texto digitado) ou uma
@@ -656,6 +670,12 @@ pub async fn project_run(app: AppHandle, path: PathBuf, tool: String, command: S
 pub(crate) async fn project_run_locked(app: AppHandle, guard: &crate::project_env::ProjectEnvGuard, tool: String, command: String) -> CmdResult<RunResult> {
     let path = guard.path().to_path_buf();
     let view = view_of(&app, &path)?;
+    // Node: sem PHP, com o gerenciador do projeto.
+    if tool == "node-install" || tool == "node-script" {
+        let result = crate::node_quick::run(&app, &view, tool == "node-install", &command).await;
+        tracing::info!(path = %path.display(), tool, command, ok = result.as_ref().is_ok_and(|r| r.ok), "ação rápida");
+        return result;
+    }
     let paths = app.state::<AppState>().paths.clone();
     let installed = rphp::list_installed(&paths.php_dir());
     let php = crate::server::php_for(&view, &installed).0.ok_or_else(|| t!("nenhum PHP instalado atende a este projeto"))?;
@@ -1426,7 +1446,7 @@ fn git_output(args: &[&str]) -> Option<String> {
 
 /// Confere o Git antes de começar: sem ele (ou sem nome e e-mail) o commit
 /// falharia no fim, depois de minutos de instalação.
-fn git_branch_or_error() -> CmdResult<String> {
+pub(crate) fn git_branch_or_error() -> CmdResult<String> {
     if git_output(&["--version"]).is_none() {
         return Err(t!("o Git não foi encontrado: instale o Git for Windows ou desligue a opção Git"));
     }

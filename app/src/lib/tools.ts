@@ -62,6 +62,17 @@ export interface ReverbPreview {
   no_env: boolean;
 }
 
+/** Ferramentas das ações rápidas (Node: instalar dependências ou rodar um script). */
+export type RunTool = "artisan" | "composer" | "node-install" | "node-script";
+
+/** Scripts do package.json para botões e situação do node_modules. */
+export interface NodeQuickInfo {
+  manager: "npm" | "pnpm" | "yarn" | "bun";
+  scripts: string[];
+  deps: "none" | "missing" | "stale" | "ok";
+  manager_found: boolean;
+}
+
 /** Resultado de uma ação rápida (`php artisan …`, `composer …`). */
 export interface RunResult {
   ok: boolean;
@@ -95,6 +106,7 @@ export const workerKey = (path: string, w: Worker) => `${path.toLowerCase()}|${w
 
 // ---------- Dados de exemplo (navegador) ----------
 let mailRunning = false;
+let mockDepsInstalled = false;
 let xdebugOn = false;
 let mockLog = [
   "[2026-11-20 18:00:01] local.INFO: Pedido 42 criado  ",
@@ -168,8 +180,16 @@ const mock = {
     launch_json: '{\n  "name": "Larafim: ouvir Xdebug",\n  "type": "php",\n  "request": "launch",\n  "port": 9003\n}',
   }),
   xdebugSet: async (v: string, enabled: boolean) => ((xdebugOn = enabled), mock.xdebugInfo(v)),
-  projectRun: async (_path: string, tool: "artisan" | "composer", command: string): Promise<RunResult> => {
+  projectRun: async (_path: string, tool: RunTool, command: string): Promise<RunResult> => {
     await new Promise((r) => setTimeout(r, 700));
+    if (tool === "node-install") {
+      mockDepsInstalled = true;
+      return { ok: true, output: "added 214 packages, and audited 215 packages in 9s", millis: 9100 };
+    }
+    if (tool === "node-script") {
+      if (command === "lint") return { ok: false, output: "src/App.tsx\n  4:7  error  'x' is assigned a value but never used  no-unused-vars\n\n✖ 1 problem (1 error, 0 warnings)", millis: 2300 };
+      return { ok: true, output: `> ${command}\n\n✓ ${command} ok`, millis: 3400 };
+    }
     if (command.startsWith("serve")) throw "o serve fica rodando: use o terminal do projeto ou os workers";
     const out: Record<string, string> = {
       migrate: "INFO  Running migrations.\n\n  2026_11_23_000000_create_posts_table .... 12.4ms DONE",
@@ -215,6 +235,12 @@ const mock = {
     return key;
   },
   laravelCancel: async (_key: string) => {},
+  nodeQuickInfo: async (path: string): Promise<NodeQuickInfo> => ({
+    manager: path.endsWith("site-institucional") ? "pnpm" : "npm",
+    scripts: ["build", "test", "lint", "typecheck", "format", "db:seed"],
+    deps: mockDepsInstalled ? "ok" : path.endsWith("site-institucional") ? "missing" : "stale",
+    manager_found: true,
+  }),
 };
 
 export const toolsApi = inTauri
@@ -240,10 +266,11 @@ export const toolsApi = inTauri
       queuesSet: (path: string, text: string) => invoke<string[]>("queues_set", { path, text }),
       xdebugInfo: (version: string) => invoke<XdebugInfo>("xdebug_info", { version }),
       xdebugSet: (version: string, enabled: boolean) => invoke<XdebugInfo>("xdebug_set", { version, enabled }),
-      projectRun: (path: string, tool: "artisan" | "composer", command: string) =>
+      projectRun: (path: string, tool: RunTool, command: string) =>
         invoke<RunResult>("project_run", { path, tool, command }),
       laravelKits: () => invoke<LaravelKit[]>("laravel_kits"),
       laravelCreate: (input: NewLaravel) => invoke<string>("laravel_create", { input }),
       laravelCancel: (key: string) => invoke<void>("laravel_cancel", { key }),
+      nodeQuickInfo: (path: string) => invoke<NodeQuickInfo>("node_quick_info", { path }),
     }
   : mock;

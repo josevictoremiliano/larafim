@@ -63,6 +63,9 @@ pub struct ProjectConfig {
     /// Valores anteriores do `.env`, cifrados com a DPAPI antes de gravar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_redis_env: Option<String>,
+    /// Docker Compose do projeto (arquivo, serviços, modo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<crate::docker::DockerConfig>,
     /// Intenção de deixar online (usado a partir da fase 3).
     #[serde(default)]
     pub online: bool,
@@ -119,6 +122,9 @@ pub struct ProjectView {
     pub reverb_port: Option<u16>,
     pub queues: Vec<String>,
     pub queue_connection: Option<String>,
+    /// Tem arquivo do Compose na raiz.
+    pub has_docker: bool,
+    pub docker: Option<crate::docker::DockerConfig>,
     pub online: bool,
 }
 
@@ -294,6 +300,9 @@ impl ProjectsFile {
         if cfg.queue_connection.as_deref().is_some_and(|c| c != "redis") {
             return Err(Error::Invalid(crate::t!("conexão de fila desconhecida")));
         }
+        if let Some(docker) = &cfg.docker {
+            docker.validate().map_err(Error::Invalid)?;
+        }
         if cfg.node && cfg.node_command.is_none() {
             return Err(Error::Invalid(crate::t!("informe o comando do Node (ex.: npm run dev)")));
         }
@@ -411,6 +420,7 @@ fn default_config(d: &DetectedProject, domain: String) -> ProjectConfig {
         queues: Vec::new(),
         queue_connection: None,
         queue_redis_env: None,
+        docker: None,
         online: false,
     }
 }
@@ -441,6 +451,8 @@ fn view_from(d: &DetectedProject, root: Option<PathBuf>, cfg: &ProjectConfig) ->
         reverb_port: cfg.reverb_port,
         queues: cfg.queues.clone(),
         queue_connection: cfg.queue_connection.clone(),
+        has_docker: d.has_docker || cfg.docker.is_some(),
+        docker: cfg.docker.clone(),
         online: cfg.online,
     }
 }
@@ -471,6 +483,8 @@ fn missing_view(cfg: &ProjectConfig, root: Option<PathBuf>) -> ProjectView {
         reverb_port: cfg.reverb_port,
         queues: cfg.queues.clone(),
         queue_connection: cfg.queue_connection.clone(),
+        has_docker: false,
+        docker: cfg.docker.clone(),
         online: false,
     }
 }
@@ -594,11 +608,32 @@ mod tests {
         bad.docroot = r"..\..".into();
         assert!(store.upsert(bad).is_err());
 
+        // Docker (tabela dentro do projeto, com campos simples depois dela).
+        let mut docker = store.find(&b.join("loja")).unwrap().clone();
+        docker.docker = Some(crate::docker::DockerConfig {
+            file: "docker-compose.yml".into(),
+            services: vec!["redis".into(), "livekit".into()],
+            mode: "full".into(),
+            web_port: Some(3000),
+        });
+        docker.online = true;
+        // O arquivo do Compose não precisa existir para salvar: se a pessoa o
+        // apagar, o projeto continua editável.
+        store.upsert(docker.clone()).unwrap();
+        docker.php = Some("8.4".into());
+        store.upsert(docker.clone()).unwrap();
+        let mut hostile = docker.clone();
+        hostile.docker.as_mut().unwrap().services = vec!["a&calc".into()];
+        assert!(store.upsert(hostile).is_err());
+        let v = store.views(&roots).into_iter().find(|v| same_path(&v.path, &b.join("loja"))).unwrap();
+        assert!(v.has_docker, "com configuração salva, a seção continua visível");
+
         // Salvar e ler de volta.
         let file = tmp.path().join("projects.toml");
         store.save(&file).unwrap();
         let loaded = ProjectsFile::load(&file).unwrap();
         assert_eq!(loaded, store);
+        assert_eq!(loaded.find(&b.join("loja")).unwrap().docker, docker.docker);
 
         // Remover um projeto de raiz = ignorar (não volta como novo).
         store.remove(&a.join("loja"), &roots);
@@ -680,6 +715,7 @@ mod tests {
             has_node: false,
             node: None,
             node_command: None,
+            has_docker: false,
         };
         let mut cfg = default_config(&d, "finder".into());
         assert!(cfg.alias_hosts("local").is_empty());
@@ -705,6 +741,7 @@ mod tests {
             has_node: false,
             node: None,
             node_command: None,
+            has_docker: false,
         };
         let mut store = ProjectsFile::default();
         store.upsert(default_config(&d(&a, "finder"), "finder".into())).unwrap();

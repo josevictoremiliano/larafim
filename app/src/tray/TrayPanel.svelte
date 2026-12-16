@@ -82,6 +82,7 @@
     [
       { icon: "apps", label: t("Abrir Larafim"), run: backend("main") },
       { icon: "add", label: t("Novo projeto Laravel"), run: backend("new-laravel") },
+      { icon: "add", label: t("Novo projeto Node"), run: backend("new-node") },
     ],
     [
       {

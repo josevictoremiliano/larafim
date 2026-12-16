@@ -108,6 +108,7 @@ pub fn save_project(app: AppHandle, state: State<'_, AppState>, config: ProjectC
         config.queues = existing.map(|p| p.queues.clone()).unwrap_or_default();
         config.queue_connection = existing.and_then(|p| p.queue_connection.clone());
         config.queue_redis_env = existing.and_then(|p| p.queue_redis_env.clone());
+        config.docker = existing.and_then(|p| p.docker.clone());
         // A interface ainda não edita aliases: preserve os do projects.toml.
         if config.aliases.is_empty() {
             config.aliases = existing.map(|p| p.aliases.clone()).unwrap_or_default();
@@ -225,6 +226,7 @@ pub fn inspect_folder(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Fo
             queues: Vec::new(),
             queue_connection: None,
             queue_redis_env: None,
+            docker: None,
             online: false,
         },
         view_kind: d.kind,
@@ -239,4 +241,18 @@ pub fn inspect_folder(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Fo
 #[tauri::command]
 pub fn project_docroots(path: PathBuf) -> Vec<String> {
     docroot_options(&path)
+}
+
+/// Pacotes do monorepo do projeto. Só para projetos cadastrados: a interface
+/// não escolhe pastas quaisquer para o Larafim varrer.
+#[tauri::command]
+pub async fn project_workspace(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CmdResult<Option<larafim_core::workspaces::Workspace>> {
+    let known = state.projects.lock().map_err(|e| e.to_string())?.find(&path).map(|p| p.path.clone());
+    let Some(path) = known else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || larafim_core::workspaces::inspect(&path))
+        .await
+        .map_err(|e| e.to_string())
 }

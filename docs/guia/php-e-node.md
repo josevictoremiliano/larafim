@@ -60,7 +60,8 @@ Versão de cada projeto: a fixada no projeto, senão a pedida (`.nvmrc`, `.node-
 ### Servidor de desenvolvimento
 
 Com **Servidor do Node** ligado no projeto, o comando (`npm run dev`, `pnpm dev`, `yarn dev`,
-`bun run dev`, conforme o lockfile) roda junto com o projeto:
+`bun run dev`, conforme o lockfile) roda junto com o projeto. Sem script `dev`, o Larafim usa o
+`start:dev` (NestJS), depois o `start` ou o `serve`:
 
 - com `PORT` definido (projetos Node) e `APP_URL` com o endereço `.offline` (Laravel + Vite);
 - dentro de um *Job Object* do Windows: desligar o projeto encerra toda a árvore de processos
@@ -69,3 +70,21 @@ Com **Servidor do Node** ligado no projeto, o comando (`npm run dev`, `pnpm dev`
 
 O comando é do próprio projeto (`package.json`): o Larafim roda exatamente o que o projeto define.
 Só ligue projetos em que você confia (veja [Segurança](../seguranca.md#o-que-o-larafim-não-protege)).
+
+### Monorepos (workspaces)
+
+Se o `package.json` declara `workspaces` (npm, yarn, bun) ou o projeto tem um `pnpm-workspace.yaml`,
+o painel do projeto ganha a seção **Pacotes**. Ela mostra cada pacote com a pasta (`apps/web`), o
+papel (front-end, back-end, aplicação ou biblioteca, pelas dependências) e o framework (Next.js,
+NestJS, Vite…). O Turborepo, o Nx e o Lerna aparecem no resumo da seção.
+
+Em **Usar**, você escolhe o que o domínio do projeto abre:
+
+- **Projeto inteiro**: o script da raiz (costuma subir todos os pacotes, por exemplo com `turbo dev`);
+- **um pacote**: o Larafim troca o comando do servidor do Node para subir só ele, a partir da raiz
+  (`npm run dev -w apps/web`, `pnpm --filter ./apps/web dev`, `yarn workspace web dev`,
+  `bun run --filter ./apps/web dev`).
+
+O comando continua editável em *Ambiente › Comando*. Bibliotecas, sem script `dev`/`start`/`serve`,
+aparecem só para consulta. O Larafim lê os pacotes quando você abre o projeto, nunca na varredura das
+pastas, e aceita apenas padrões simples (`apps/*`, `packages/ui`).

@@ -179,7 +179,7 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   tudo, sem processos esquecidos.
 - A maioria dos programas é iniciada com argumentos separados, sem passar por um shell. Passam pelo
   `cmd.exe` só os processos supervisionados: o comando do Node do projeto, os workers, o Mailpit, o
-  RustFS e o `composer create-project`. Fora o comando do Node, que é do próprio projeto, todos são
+  RustFS, o `composer create-project` e os geradores do **Novo projeto Node**. Fora o comando do Node, que é do próprio projeto, todos são
   textos fixos montados pelo Larafim, com caminhos entre aspas. O nome do projeto no
   `create-project` só aceita letras, números, `-` e `_`, e o pacote vem de uma lista fixa no código
   (`LARAVEL_KITS`). A nova tentativa automática e as etapas extras (Git, Pest, Boost) também são texto
@@ -187,6 +187,36 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
   padrão do Git do usuário, que só passa se tiver letras, números e `._/-` (senão vira `main`). Os
   ajustes de arquivo (CI do Pest, `composer.json` do Boost) são feitos pelo Rust, sem shell e sem seguir
   links.
+- As **ações rápidas do Node** ([`node_quick.rs`](../app/src-tauri/src/node_quick.rs)) rodam sem shell
+  montado pelo Larafim: o npm como `node.exe npm-cli.js run <script>`, e pnpm/yarn/bun pelo executável
+  do PATH, com argumentos separados. O nome do script vem do projeto: só passa se estiver no
+  `package.json` lido na hora, passar por `is_script_name` (sem `-` no começo, espaço, aspas, `&`, `|`,
+  `%`, `^`) e não for um script que fica rodando. O conteúdo do script é do projeto e roda como numa
+  chamada manual a `npm run` (veja [o que o Larafim não protege](#o-que-o-larafim-não-protege)).
+- O **Docker Compose do projeto** ([`docker.rs`](../app/src-tauri/src/docker.rs),
+  [`larafim-core/src/docker.rs`](../crates/larafim-core/src/docker.rs)):
+  - O arquivo só passa se for um `compose*.y(a)ml`/`docker-compose*.y(a)ml` da raiz
+    (`is_compose_file`, arquivo comum, sem seguir links/junções) e os serviços, se passarem por
+    `is_compose_service` (`[a-zA-Z0-9._-]`, sem `-` no começo). Consultas rodam o `docker.exe` sem
+    shell; o comando acompanhado (`up`, `stop`, `down`) monta a linha só com esses valores e o caminho
+    do `docker.exe` entre aspas, recusando `"` e `%` nele.
+  - A saída do `docker compose config` vem com os segredos do `.env` já substituídos: só os nomes dos
+    serviços e as portas publicadas saem dela. Ela não vai para log, interface nem MCP.
+  - Nunca `-v` (os volumes ficam) nem `-p`. O MCP só sobe e para; remover contêineres fica no painel,
+    com confirmação.
+  - O Larafim não inicia o Docker Desktop nem outro serviço do sistema.
+- O **Novo projeto Node** ([`node_create.rs`](../app/src-tauri/src/node_create.rs)) só monta texto fixo
+  de uma lista no código (`NODE_TEMPLATES`) com o nome do projeto, que aceita só letras minúsculas,
+  números, `-` e `_`; o gerenciador vem de uma lista fechada (npm, pnpm, yarn, bun). Os geradores de
+  fora rodam com `npx --yes <pacote>@latest` e as opções sem perguntas de cada um, com a entrada
+  fechada. Os modelos do Express/Fastify são escritos pelo Rust numa pasta que o Larafim acabou de
+  criar. Um teste confere que nenhum comando do catálogo leva `|`, `%`, `^`, `<`, `>` ou aspas soltas.
+- Os comandos da seção **Pacotes** (monorepo, [`workspaces.rs`](../crates/larafim-core/src/workspaces.rs))
+  são montados com dados do projeto, então só entram pastas em que cada parte passa por
+  `is_safe_component` (sem `..`, espaço, `&`, `%`, `~` nem nomes reservados) e, no yarn, nomes de pacote
+  que passam por `is_npm_package_name` (o que o npm aceita, sem caracteres do `cmd.exe`). Padrões com
+  `!`, caminho absoluto ou mais de quatro níveis são ignorados; junções e symlinks não são seguidos (um
+  pacote não pode apontar para fora do projeto); há limite de padrões e de pacotes.
 - As **ações rápidas** do painel ([`artisan.rs`](../crates/larafim-core/src/artisan.rs)) rodam o
   `php.exe` direto, com cada argumento separado (sem shell): `&`, `|` e `%VAR%` digitados viram texto
   de um argumento. O nome do comando do artisan não pode começar com `-`, quebras de linha e

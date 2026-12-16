@@ -32,6 +32,8 @@ pub struct DetectedProject {
     pub node: Option<String>,
     /// Comando de desenvolvimento sugerido (`npm run dev`, `pnpm dev`…).
     pub node_command: Option<String>,
+    /// Tem `compose.yaml`/`docker-compose.yml` na raiz.
+    pub has_docker: bool,
 }
 
 /// Pastas que nunca são projetos.
@@ -119,6 +121,7 @@ pub fn detect(dir: &Path, root: &Path) -> Option<DetectedProject> {
         has_node,
         node,
         node_command,
+        has_docker: crate::docker::has_compose(dir),
     })
 }
 
@@ -141,14 +144,31 @@ pub fn detect_any(dir: &Path) -> Option<DetectedProject> {
         has_node: false,
         node: None,
         node_command: None,
+        has_docker: crate::docker::has_compose(dir),
     })
 }
 
 /// Script de desenvolvimento conforme o gerenciador de pacotes do projeto.
-fn node_command(dir: &Path, package: &serde_json::Value) -> Option<String> {
+pub(crate) fn node_command(dir: &Path, package: &serde_json::Value) -> Option<String> {
+    let script = dev_script(package)?;
+    let manager = package_manager(dir);
+    Some(match (manager, script) {
+        ("npm", "start") => "npm start".into(),
+        ("npm" | "bun", s) => format!("{manager} run {s}"),
+        (m, s) => format!("{m} {s}"),
+    })
+}
+
+/// Primeiro script de desenvolvimento que o `package.json` tem. O NestJS não
+/// tem `dev`: o `start:dev` (com watch) vem antes do `start`.
+pub(crate) fn dev_script(package: &serde_json::Value) -> Option<&'static str> {
     let scripts = package.get("scripts")?;
-    let script = ["dev", "start", "serve"].into_iter().find(|s| scripts.get(*s).is_some())?;
-    let manager = if dir.join("pnpm-lock.yaml").exists() {
+    ["dev", "start:dev", "start", "serve"].into_iter().find(|s| scripts.get(*s).is_some())
+}
+
+/// Gerenciador de pacotes pelo lockfile da pasta (npm se não houver).
+pub(crate) fn package_manager(dir: &Path) -> &'static str {
+    if dir.join("pnpm-lock.yaml").exists() {
         "pnpm"
     } else if dir.join("yarn.lock").exists() {
         "yarn"
@@ -156,12 +176,7 @@ fn node_command(dir: &Path, package: &serde_json::Value) -> Option<String> {
         "bun"
     } else {
         "npm"
-    };
-    Some(match (manager, script) {
-        ("npm", "start") => "npm start".into(),
-        ("npm" | "bun", s) => format!("{manager} run {s}"),
-        (m, s) => format!("{m} {s}"),
-    })
+    }
 }
 
 /// Pasta escolhida à mão → raiz do projeto. Quem escolhe a `public` de um
@@ -207,7 +222,7 @@ pub fn domain_label(name: &str) -> String {
     if out.is_empty() { crate::t!("projeto") } else { out }
 }
 
-fn read_json(path: &Path) -> Option<serde_json::Value> {
+pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -287,6 +302,10 @@ mod tests {
         let api = tmp.path().join("api");
         write(&api, "package.json", r#"{"scripts":{"start":"node index.js"}}"#);
         assert_eq!(detect(&api, tmp.path()).unwrap().node_command.as_deref(), Some("npm start"));
+
+        let nest = tmp.path().join("nest");
+        write(&nest, "package.json", r#"{"scripts":{"start":"nest start","start:dev":"nest start --watch"}}"#);
+        assert_eq!(detect(&nest, tmp.path()).unwrap().node_command.as_deref(), Some("npm run start:dev"));
     }
 
     #[test]

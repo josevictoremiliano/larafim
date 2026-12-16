@@ -121,11 +121,42 @@ disco: apague-a antes de tentar de novo.
 
 O nome só aceita letras, números, `-` e `_`.
 
+## Novo projeto Node
+
+**Novo Node** (na janela principal ou na bandeja) cria um projeto Node com o **gerador oficial de cada
+framework, sempre na versão mais nova** (`@latest`), instala as dependências e cadastra o projeto com o
+**servidor do Node já ligado** (o script `dev` do projeto).
+
+Primeiro escolha o tipo, **Front-end** ou **Back-end**, e depois o framework:
+
+| Tipo | Framework | Como é criado |
+|---|---|---|
+| Front-end | **React**, **Vue**, **Svelte**, **Vanilla** | `create-vite` (modelo `react`, `vue`…; `-ts` com TypeScript) |
+| Front-end | **Next.js** | `create-next-app` (App Router, Tailwind, ESLint, pasta `src`) |
+| Front-end | **SvelteKit** | `sv create` (modelo `minimal`, sem add-ons) |
+| Front-end | **Astro** | `create-astro` (modelo `minimal`; sempre TypeScript; Node 22 ou mais novo) |
+| Back-end | **Express**, **Fastify** | modelo mínimo do próprio Larafim (`src/index`, lê a porta de `PORT`) + `add` do pacote; com TypeScript, `tsx` e `typescript` |
+| Back-end | **Hono** | `create-hono` (modelo `nodejs`, sempre TypeScript); o Larafim troca a porta fixa `3000` por `PORT`, para dois projetos não brigarem pela porta |
+| Back-end | **NestJS** | `nest new` (sem Git nem perguntas); o servidor roda o `start:dev`, com watch |
+
+Em **Opções**: **Linguagem** (TypeScript ou JavaScript, quando o framework deixa escolher),
+**Gerenciador de pacotes** (npm, pelo Node do Larafim, ou pnpm, yarn e bun, se estiverem no PATH),
+**Pasta** e **Repositório Git** (`git init` e um commit inicial; mesmas exigências do Novo Laravel). O
+Larafim lembra essas escolhas.
+
+Todos os geradores rodam sem perguntas (`npx --yes` e as opções não interativas de cada um). A janela
+mostra as etapas (gerar, instalar as dependências, Git, adicionar ao Larafim), e a saída completa fica
+em **Detalhes**. Se o Git falhar, o projeto continua criado e cadastrado, com um aviso. Se o gerador
+ou a instalação falharem, a pasta incompleta fica no disco: apague-a antes de tentar de novo.
+
+O nome aceita letras minúsculas, números, `-` e `_`, começando com letra ou número (vira o nome do
+pacote npm).
+
 ## Painel da bandeja
 
 O **clique esquerdo** no ícone do Larafim, perto do relógio, abre um painel com:
 
-- **Abrir Larafim** e **Novo projeto Laravel**;
+- **Abrir Larafim**, **Novo projeto Laravel** e **Novo projeto Node**;
 - **E-mail** (Mailpit), **Visualizador de logs** e **Serviços**;
 - os **projetos online** (clique abre no navegador) e **Desligar todos**;
 - o **PHP do terminal**: a versão usada fora dos projetos (automática ou uma fixa);

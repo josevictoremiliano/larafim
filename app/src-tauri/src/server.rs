@@ -121,9 +121,13 @@ fn build_routes(app: &AppHandle) -> Routes {
     let mut routes = Routes::default();
     for v in views(&state).into_iter().filter(|v| v.status == ProjectStatus::Imported) {
         let (php, php_missing) = php_for(&v, &installed);
-        // Projeto só de Node: o gateway repassa para o servidor de dev.
-        let proxy = (v.kind == ProjectKind::Node)
-            .then(|| dev.port_cell(&dev_key(&v.path)).unwrap_or_else(|| Arc::new(std::sync::Mutex::new(None))));
+        // Projeto só de Node: o gateway repassa para o servidor de dev. Tudo no
+        // Docker: repassa para a porta publicada do serviço web.
+        let proxy = match full_docker_port(&v) {
+            Some(port) => Some(Arc::new(std::sync::Mutex::new(Some(port)))),
+            None => (v.kind == ProjectKind::Node)
+                .then(|| dev.port_cell(&dev_key(&v.path)).unwrap_or_else(|| Arc::new(std::sync::Mutex::new(None)))),
+        };
         // Reverb ligado: o WebSocket do navegador passa pelo gateway.
         let ws = v.reverb_port.filter(|_| v.kind == ProjectKind::Laravel && v.workers.iter().any(|w| w == "reverb"));
         let site = Site { name: v.name.clone(), docroot: v.path.join(&v.docroot), php, php_missing, online: v.online, proxy, ws };
@@ -431,7 +435,10 @@ pub async fn set_project_online(app: AppHandle, path: PathBuf, online: bool) -> 
             return Err(ServerError::new("error", t!("importe o projeto antes de deixá-lo online")));
         }
         let installed = rphp::list_installed(&app.state::<AppState>().paths.php_dir());
-        if let (None, true) = php_for(&view, &installed) {
+        // Tudo no Docker: o PHP roda no contêiner, não precisa do do Larafim.
+        if let (None, true) = php_for(&view, &installed)
+            && full_docker_port(&view).is_none()
+        {
             let mut e = ServerError::new("no_php", t!("Nenhum PHP instalado atende a este projeto."));
             e.suggest = view.php_pin.clone();
             return Err(e);
@@ -444,13 +451,24 @@ pub async fn set_project_online(app: AppHandle, path: PathBuf, online: bool) -> 
         if view.mail.as_deref() == Some("mailpit") {
             crate::tools::start_mailpit(&app).await.map_err(|m| ServerError::new("error", m))?;
         }
-        if needs_dev(&view) {
-            start_dev(&app, &view)?;
+        // Docker antes do Node: o servidor de dev precisa do banco/Redis de pé.
+        crate::docker::up_for_project(&app, &view).await.map_err(|m| ServerError::new("docker_failed", m))?;
+        if needs_dev(&view)
+            && let Err(e) = start_dev(&app, &view)
+        {
+            crate::docker::stop_for_project(&app, &view);
+            return Err(e);
         }
-        crate::tools::start_workers(&app, &view);
+        // Tudo no Docker: os workers (fila, agendador) são do Compose.
+        if full_docker_port(&view).is_none() {
+            crate::tools::start_workers(&app, &view);
+        }
     } else {
         app.state::<ServerState>().dev.stop(&dev_key(&path));
         crate::tools::stop_workers(&app, &path);
+        if let Some(view) = views(&app.state::<AppState>()).into_iter().find(|v| larafim_core::store::same_path(&v.path, &path)) {
+            crate::docker::stop_for_project(&app, &view);
+        }
     }
 
     set_online_flag(&app, &path, online)?;
@@ -458,6 +476,11 @@ pub async fn set_project_online(app: AppHandle, path: PathBuf, online: bool) -> 
         // Não deu para ligar o servidor: o projeto volta a ficar offline.
         app.state::<ServerState>().dev.stop(&dev_key(&path));
         crate::tools::stop_workers(&app, &path);
+        if online
+            && let Some(view) = views(&app.state::<AppState>()).into_iter().find(|v| larafim_core::store::same_path(&v.path, &path))
+        {
+            crate::docker::stop_for_project(&app, &view);
+        }
         let _ = set_online_flag(&app, &path, false);
         let _ = refresh(&app).await;
         notify_projects(&app);
@@ -492,7 +515,9 @@ pub async fn stop_all_projects(app: AppHandle) -> Result<ServerStatus, ServerErr
 }
 
 pub async fn stop_all(app: &AppHandle) {
+    let docker: Vec<ProjectView> = views(&app.state::<AppState>()).into_iter().filter(|v| v.online).collect();
     app.state::<ServerState>().dev.stop_all();
+    crate::docker::stop_all(docker).await;
     {
         let state = app.state::<AppState>();
         let mut store = state.projects.lock().unwrap();
@@ -585,13 +610,30 @@ pub fn start(app: &AppHandle) {
         {
             tracing::warn!("Redis não iniciou: {e}");
         }
+        // Projetos com Docker: sobe os serviços e depois o Node, sem segurar
+        // os outros projetos (o `up` pode demorar).
+        for v in views(&app.state::<AppState>()).into_iter().filter(|v| v.online && v.docker.as_ref().is_some_and(|d| d.follows_project())) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::docker::up_for_project(&app, &v).await {
+                    tracing::warn!(project = v.name, "Docker não subiu: {e}");
+                } else if needs_dev(&v)
+                    && let Err(e) = start_dev(&app, &v)
+                {
+                    tracing::warn!(project = v.name, "servidor do Node não iniciou: {}", e.message);
+                }
+            });
+        }
         // Religa os servidores do Node dos projetos que estavam online.
-        for v in views(&app.state::<AppState>()).into_iter().filter(|v| v.online && needs_dev(v)) {
+        for v in views(&app.state::<AppState>())
+            .into_iter()
+            .filter(|v| v.online && needs_dev(v) && !v.docker.as_ref().is_some_and(|d| d.follows_project()))
+        {
             if let Err(e) = start_dev(&app, &v) {
                 tracing::warn!(project = v.name, "servidor do Node não iniciou: {}", e.message);
             }
         }
-        for v in views(&app.state::<AppState>()).into_iter().filter(|v| v.online) {
+        for v in views(&app.state::<AppState>()).into_iter().filter(|v| v.online && full_docker_port(v).is_none()) {
             crate::tools::start_workers(&app, &v);
         }
         if views(&app.state::<AppState>()).iter().any(|v| v.online && v.mail.as_deref() == Some("mailpit"))
@@ -644,7 +686,12 @@ fn is_node_key(key: &str) -> bool {
 
 /// Projeto Node, ou PHP com "Servidor do Node" ligado (ex.: Laravel + Vite).
 fn needs_dev(v: &ProjectView) -> bool {
-    v.kind == ProjectKind::Node || v.node_enabled
+    (v.kind == ProjectKind::Node || v.node_enabled) && full_docker_port(v).is_none()
+}
+
+/// Modo "tudo no Docker": a porta do serviço web.
+fn full_docker_port(v: &ProjectView) -> Option<u16> {
+    v.docker.as_ref().filter(|d| d.mode == "full").and_then(|d| d.web_port)
 }
 
 fn first_number(text: &str) -> Option<String> {
@@ -735,6 +782,8 @@ fn forward_dev_events(app: &AppHandle) {
                 DevEvent::Status(s) => {
                     if s.state == larafim_server::DevState::Exited {
                         crate::tools::on_process_exit(&app, &s.key, s.exit_code);
+                        crate::node_create::on_process_exit(&app, &s.key, s.exit_code);
+                        crate::docker::on_process_exit(&app, &s.key, s.exit_code);
                     }
                     let _ = app.emit("node:status", &s);
                     emit_status(&app).await;

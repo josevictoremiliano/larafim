@@ -293,6 +293,29 @@ async fn composer_run(app: AppHandle, args: ComposerArgs) -> ToolResult {
     quick_action(app, &args.project_id, "composer", command).await
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct NodeRunArgs {
+    project_id: PathBuf,
+    /// Script do package.json (um dos listados por `node_scripts`). Sem ele,
+    /// instala as dependências.
+    #[serde(default)]
+    script: Option<String>,
+}
+
+async fn node_scripts(app: AppHandle, args: Project) -> ToolResult {
+    let path = registered_path(&app, &args.project_id)?;
+    output(crate::node_quick::node_quick_info(app, path).await.map_err(error)?)
+}
+
+async fn node_run(app: AppHandle, args: NodeRunArgs) -> ToolResult {
+    match &args.script {
+        Some(script) => quick_action(app, &args.project_id, "node-script", script).await,
+        None => quick_action(app, &args.project_id, "node-install", "install").await,
+    }
+}
+
 fn target(path: &std::path::Path) -> String {
     format!("project:{}", path.display().to_string().replace('/', "\\").to_lowercase())
 }
@@ -369,4 +392,6 @@ pub(super) fn register(tools: &mut Tools) {
     tools.add("reverb_status", "Consultar Reverb", "Indica se o Reverb está instalado no projeto.", true, reverb_status);
     tools.add_task("artisan_clear", "Limpar cache Laravel", "Executa cache:clear ou optimize:clear.", |args: &ClearArgs| target(&args.project_id), artisan_clear);
     tools.add_task("composer_run", "Executar ação do Composer", "Executa install ou dump-autoload.", |args: &ComposerArgs| target(&args.project_id), composer_run);
+    tools.add("node_scripts", "Scripts do Node", "Lista os scripts do package.json que podem rodar como ação rápida, o gerenciador de pacotes e se as dependências estão instaladas.", true, node_scripts);
+    tools.add_task("node_run", "Executar script do Node", "Roda um script do package.json (build, test, lint…) ou, sem script, instala as dependências, com o gerenciador e o Node do projeto.", |args: &NodeRunArgs| target(&args.project_id), node_run);
 }

@@ -9,6 +9,9 @@ mod diagnostics;
 mod mcp_bridge;
 mod mcp_settings;
 mod node;
+mod docker;
+mod node_create;
+mod node_quick;
 mod php;
 mod project_env;
 mod projects;
@@ -98,6 +101,7 @@ pub fn run() {
         .manage(services::ServicesState::default())
         .manage(pg::PgState::default())
         .manage(tools::ToolsState::default())
+        .manage(node_create::NodeCreateState::default())
         .manage(updates::UpdateState::default())
         .manage(mcp_bridge::Bridge::new())
         .manage(mcp_bridge::TaskState::default())
@@ -129,6 +133,7 @@ pub fn run() {
             projects::unignore_project,
             projects::inspect_folder,
             projects::project_docroots,
+            projects::project_workspace,
             php::php_overview,
             php::php_install,
             php::php_cancel,
@@ -214,6 +219,15 @@ pub fn run() {
             tools::laravel_kits,
             tools::laravel_create,
             tools::laravel_cancel,
+            node_create::node_create_info,
+            node_create::node_create,
+            node_create::node_create_cancel,
+            node_quick::node_quick_info,
+            docker::docker_info,
+            docker::docker_run,
+            docker::docker_cancel,
+            docker::docker_logs,
+            docker::docker_save,
             diagnostics::diagnostics,
             diagnostics::open_logs_folder,
             diagnostics::open_latest_log,
@@ -361,6 +375,20 @@ pub fn show_main_window_new_laravel(app: &AppHandle) {
     }
     let result = window_builder(app, MAIN_WINDOW, "Larafim", (1120.0, 720.0), (860.0, 520.0))
         .initialization_script("window.__LARAFIM_NEW_LARAVEL__ = true;")
+        .build();
+    if let Err(e) = result {
+        tracing::error!("não foi possível abrir a janela principal: {e}");
+    }
+}
+
+/// Abre a janela principal já com o diálogo de novo projeto Node.
+pub fn show_main_window_new_node(app: &AppHandle) {
+    if focus_existing(app, MAIN_WINDOW) {
+        let _ = app.emit_to(MAIN_WINDOW, "main:new-node", ());
+        return;
+    }
+    let result = window_builder(app, MAIN_WINDOW, "Larafim", (1120.0, 720.0), (860.0, 520.0))
+        .initialization_script("window.__LARAFIM_NEW_NODE__ = true;")
         .build();
     if let Err(e) = result {
         tracing::error!("não foi possível abrir a janela principal: {e}");

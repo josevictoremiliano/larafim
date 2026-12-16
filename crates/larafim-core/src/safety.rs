@@ -101,9 +101,107 @@ pub fn is_wsl_distro(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+/// Nome de serviço do Docker Compose (`redis`, `api_1`, `web.v2`): vira
+/// argumento do `docker compose`. O Compose aceita `[a-zA-Z0-9._-]`; o `-`
+/// no começo viraria opção.
+pub fn is_compose_service(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with(['-', '.'])
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// Arquivo do Compose na raiz do projeto: `compose.yaml`, `docker-compose.yml`
+/// e variantes (`docker-compose.dev.yml`). Só o nome, sem pasta.
+pub fn is_compose_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".yml").or_else(|| lower.strip_suffix(".yaml")) else { return false };
+    let Some(rest) = stem.strip_prefix("docker-compose").or_else(|| stem.strip_prefix("compose")) else { return false };
+    name.len() <= 64
+        && is_safe_component(name)
+        && (rest.is_empty()
+            || rest.strip_prefix('.').is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))))
+}
+
+/// Nome de script do `package.json` (`build`, `test:unit`, `lint:fix`) que
+/// vira argumento de `npm run`: sem `-` no começo (viraria opção), espaço,
+/// aspas nem caracteres do `cmd.exe` (`&`, `|`, `%`, `^`), que o `.cmd` do
+/// pnpm/yarn repassaria ao shell.
+pub fn is_script_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with(['-', '.'])
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b":._/@+-".contains(&b))
+}
+
+/// Nome de pacote npm (`web`, `@empresa/api`) que pode ir para um comando do
+/// `cmd.exe` (`yarn workspace <nome> dev`): só o que o npm aceita em nomes
+/// novos, sem `&`, `|`, `%`, `^`, aspas nem espaço.
+pub fn is_npm_package_name(name: &str) -> bool {
+    let part = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with(['.', '_', '-'])
+            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-._~".contains(&b))
+    };
+    if name.len() > 214 {
+        return false;
+    }
+    match name.strip_prefix('@') {
+        Some(scoped) => scoped.split_once('/').is_some_and(|(scope, pkg)| part(scope) && part(pkg)),
+        None => part(name),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compose_names() {
+        for ok in ["redis", "api_1", "web.v2", "live-kit", "A1"] {
+            assert!(is_compose_service(ok), "{ok}");
+        }
+        for bad in ["", "-d", "--build", ".x", "a b", "a&calc", "a\"b", "a;b", "a|b", "%X%", "a\r\nb", "a/b", "../x", "<script>", "é"] {
+            assert!(!is_compose_service(bad), "{bad:?}");
+        }
+        for ok in ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml", "docker-compose.dev.yml", "Docker-Compose.YML", "compose.local_1.yaml"] {
+            assert!(is_compose_file(ok), "{ok}");
+        }
+        for bad in [
+            "", "docker-compose", "docker-compose.json", "x.yml", "../docker-compose.yml", "a\\docker-compose.yml", "docker-compose..yml",
+            "docker-compose.a b.yml", "docker-compose.&calc.yml", "docker-compose.yml.", "CON.yml", "docker-compose.yml:x", "compose-x.yml",
+        ] {
+            assert!(!is_compose_file(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn script_names() {
+        for ok in ["build", "test:unit", "lint:fix", "db/seed", "e2e@ci", "build+zip", "type-check", "a.b_c"] {
+            assert!(is_script_name(ok), "{ok}");
+        }
+        for bad in [
+            "", "-v", "--help", ".x", "a b", "a&calc", "a|b", "a\"b", "a'b", "%PATH%", "a^b", "a>b", "a<b", "a;b",
+            "a\r\nb", "a\\b", "é", "<script>",
+        ] {
+            assert!(!is_script_name(bad), "{bad:?}");
+        }
+        assert!(!is_script_name(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn npm_package_names() {
+        for ok in ["web", "@acme/api", "ui-kit", "a.b_c~d", "app2"] {
+            assert!(is_npm_package_name(ok), "{ok}");
+        }
+        for bad in [
+            "", "@", "@acme", "@acme/", "@/x", "Web", "a b", "a&calc", "a|b", "a\"b", "%PATH%", "a^b", "../x", "a/b",
+            ".hidden", "_x", "-x", "@a/b/c", "x\r\ny", "<script>",
+        ] {
+            assert!(!is_npm_package_name(bad), "{bad:?}");
+        }
+        assert!(!is_npm_package_name(&"a".repeat(215)));
+    }
 
     #[test]
     fn components() {

@@ -15,7 +15,7 @@ O cliente inicia `larafim-mcp.exe` no Windows e conversa com ele por `stdio`, a 
 
 Mantenha o Larafim aberto ou na bandeja para consultar o estado e executar as ferramentas da instância local. O servidor MCP encaminha as operações para o aplicativo, que gerencia os projetos e serviços. Com o aplicativo fechado, `projects_list` continua disponível pelo disco. Seu campo `online` indica a preferência salva.
 
-**Funções disponíveis** lista as ferramentas presentes nesta versão. Você pode buscar pelo nome ou filtrar entre consultas e operações que mudam o estado. Por exemplo, `laravel_kits` consulta os kits disponíveis, `laravel_create` inicia a criação de um projeto, e `services_list`, `service_start` e `service_stop` consultam e controlam serviços. Use `task_get` com o identificador retornado para acompanhar uma operação demorada.
+**Funções disponíveis** lista as ferramentas presentes nesta versão. Você pode buscar pelo nome ou filtrar entre consultas e operações que mudam o estado. Por exemplo, `laravel_kits` consulta os kits disponíveis, `laravel_create` e `node_create` iniciam a criação de um projeto Laravel ou Node, `services_list`, `service_start` e `service_stop` consultam e controlam serviços, e `docker_status`, `docker_up` e `docker_stop` cuidam do Docker Compose de um projeto. Use `task_get` com o identificador retornado para acompanhar uma operação demorada.
 
 Quando uma ferramenta pedir uma prévia, revise o efeito antes de aplicar usando o token retornado. Use `ui_handoff` para abrir uma tela do Larafim. Conecte apenas clientes que você autoriza a consultar os projetos e controlar o ambiente local.
 

@@ -3,7 +3,7 @@
   import { api, kindLabel, projectUrl } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import { confirm, php, type PhpMatch } from "../lib/php";
-  import { projectsApi, slugDomain, toConfig, type Project, type ProjectConfig, type ProjectsOverview } from "../lib/projects";
+  import { projectsApi, slugDomain, toConfig, type Project, type ProjectConfig, type ProjectsOverview, type Workspace } from "../lib/projects";
   import { asServerError, server, type ServerError } from "../lib/server";
   import { nodeApi } from "../lib/node";
   import { terminal } from "../lib/terminal";
@@ -17,6 +17,8 @@
   import { redis } from "../lib/redis";
   import InstallProgress from "../lib/InstallProgress.svelte";
   import DevPanel from "./DevPanel.svelte";
+  import PackagesPanel from "./PackagesPanel.svelte";
+  import DockerPanel from "./DockerPanel.svelte";
   import { app } from "../lib/state.svelte";
   import Toggle from "../lib/Toggle.svelte";
 
@@ -35,6 +37,8 @@
   let copied = $state(false);
   let match = $state<PhpMatch | null>(null);
   let docroots = $state<string[]>([]);
+  /** Monorepo do projeto (lido ao abrir o painel); `null` = não é. */
+  let workspace = $state<Workspace | null>(null);
   let error = $state<string | null>(null);
   let saving = $state(false);
 
@@ -198,6 +202,33 @@
         })
         .catch(() => (docroots = [p.docroot]));
     }
+  });
+
+  // Pacotes do monorepo: só ao trocar de projeto (lê alguns package.json).
+  const workspacePath = $derived(project?.status === "imported" && project.has_node ? project.path : null);
+  $effect(() => {
+    const path = workspacePath;
+    void tick;
+    workspace = null;
+    if (!path) return;
+    projectsApi
+      .workspace(path)
+      .then((w) => {
+        if (project?.path === path) workspace = w;
+      })
+      .catch(() => {});
+  });
+
+  const dockerSummary = $derived(
+    project?.docker?.mode === "infra" ? t("Junto com o projeto") : project?.docker?.mode === "full" ? t("Tudo no Docker") : t("Só pelos botões"),
+  );
+  const packagesSummary = $derived.by(() => {
+    if (!workspace) return "";
+    const n = workspace.packages.length;
+    const parts = [n === 1 ? t("{n} pacote", { n }) : t("{n} pacotes", { n })];
+    if (workspace.tool) parts.push(workspace.tool);
+    parts.push(workspace.manager);
+    return parts.join(" · ");
   });
 
   async function save(change: Partial<ProjectConfig>) {
@@ -433,7 +464,7 @@
       {/if}
     {/if}
 
-    {#if imported && project.kind !== "node"}
+    {#if imported && (project.kind !== "node" || project.has_node)}
       <div class="section">
         <div class="section-title">
           <Glyph name="flash" size={14} />
@@ -448,7 +479,9 @@
 
         <div class="field">
           <span>{t("Tipo")}</span>
-          <span class="value">{kindLabel[project.kind]}{project.kind !== "node" && project.has_node ? " + Node" : ""}</span>
+          <span class="value">
+            {kindLabel[project.kind]}{project.kind !== "node" && project.has_node ? " + Node" : ""}{workspace ? ` · ${t("monorepo")}` : ""}
+          </span>
         </div>
 
         {#if imported}
@@ -570,6 +603,26 @@
             <DevPanel path={project.path} online={project.online} />
           {/if}
         {/if}
+      </Collapsible>
+    {/if}
+
+    {#if imported && workspace}
+      <Collapsible id="packages" icon="layers" title={t("Pacotes")} summary={packagesSummary} open>
+        <PackagesPanel
+          {project}
+          {workspace}
+          disabled={saving}
+          onuse={(command) => {
+            nodeCommand = command;
+            save({ node: true, node_command: command });
+          }}
+        />
+      </Collapsible>
+    {/if}
+
+    {#if imported && project.has_docker}
+      <Collapsible id="docker" icon="package" title="Docker" summary={dockerSummary}>
+        <DockerPanel {project} />
       </Collapsible>
     {/if}
 

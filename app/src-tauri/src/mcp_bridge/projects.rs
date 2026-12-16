@@ -48,6 +48,13 @@ async fn project_get(app: AppHandle, args: ProjectId) -> ToolResult {
     output(project)
 }
 
+async fn project_packages(app: AppHandle, args: ProjectId) -> ToolResult {
+    let workspace = crate::projects::project_workspace(app.state::<crate::AppState>(), args.project_id)
+        .await
+        .map_err(error)?;
+    output(serde_json::json!({ "workspace": workspace }))
+}
+
 async fn project_import(app: AppHandle, args: ProjectId) -> ToolResult {
     let overview = crate::projects::list_projects(app.state::<crate::AppState>())
         .await
@@ -382,6 +389,13 @@ pub(super) fn register(tools: &mut Tools) {
         "Obtém os dados conhecidos de um projeto.",
         true,
         project_get,
+    );
+    tools.add(
+        "project_packages",
+        "Pacotes do monorepo",
+        "Lista os pacotes dos workspaces de um projeto Node cadastrado (pasta, papel, framework e comando para subir só aquele pacote). `workspace` é nulo se o projeto não for um monorepo.",
+        true,
+        project_packages,
     );
     tools.add(
         "project_import",

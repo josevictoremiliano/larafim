@@ -12,6 +12,7 @@
   import TitleBar from "../lib/TitleBar.svelte";
   import AddProjectDialog from "./AddProjectDialog.svelte";
   import NewLaravelDialog from "./NewLaravelDialog.svelte";
+  import NewNodeDialog from "./NewNodeDialog.svelte";
   import Inspector from "./Inspector.svelte";
 
   let projects = $state<Project[]>([]);
@@ -62,6 +63,8 @@
 
   // Aberta pelo painel da bandeja em "Novo projeto Laravel": já começa no diálogo.
   let creating = $state(!!(window as { __LARAFIM_NEW_LARAVEL__?: boolean }).__LARAFIM_NEW_LARAVEL__);
+  // Idem para "Novo projeto Node".
+  let creatingNode = $state(!!(window as { __LARAFIM_NEW_NODE__?: boolean }).__LARAFIM_NEW_NODE__);
   /** Diálogo de adicionar/revisar projeto. */
   let proposal = $state<FolderProposal | null>(null);
 
@@ -160,6 +163,7 @@
       }),
       onEvent<ProjectsOverview>("projects-changed", apply),
       onEvent("main:new-laravel", () => (creating = true)),
+      onEvent("main:new-node", () => (creatingNode = true)),
       onEvent<ServerStatus>("server-status", (s) => (status = s)),
       onEvent<ServerError>("server-error", (e) => (app.error = asServerError(e).message)),
     ];
@@ -204,6 +208,10 @@
     <button class="btn subtle" onclick={() => (creating = true)}>
       <Glyph name="package" />
       {t("Novo Laravel")}
+    </button>
+    <button class="btn subtle" onclick={() => (creatingNode = true)}>
+      <Glyph name="code" />
+      {t("Novo Node")}
     </button>
 
     <div class="grow" data-tauri-drag-region></div>
@@ -410,6 +418,17 @@
     onclose={() => (creating = false)}
     ondone={async (path) => {
       creating = false;
+      await scan();
+      selectedPath = projects.find((p) => p.path.toLowerCase() === path.toLowerCase())?.path ?? selectedPath;
+    }}
+  />
+{/if}
+
+{#if creatingNode}
+  <NewNodeDialog
+    onclose={() => (creatingNode = false)}
+    ondone={async (path) => {
+      creatingNode = false;
       await scan();
       selectedPath = projects.find((p) => p.path.toLowerCase() === path.toLowerCase())?.path ?? selectedPath;
     }}

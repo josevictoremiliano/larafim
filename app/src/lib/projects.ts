@@ -38,7 +38,20 @@ export interface Project {
   queues: string[];
   /** Conexão do worker de fila: "redis" (Redis do Larafim) ou `null` (a do .env). */
   queue_connection: string | null;
+  /** Tem compose.yaml/docker-compose.yml na raiz. */
+  has_docker: boolean;
+  docker: DockerConfig | null;
   online: boolean;
+}
+
+/** Como o projeto usa o Docker Compose. */
+export interface DockerConfig {
+  file: string;
+  /** Vazio = todos os serviços. */
+  services: string[];
+  /** manual: só pelos botões · infra: sobe junto com o projeto · full: tudo no Docker. */
+  mode: "manual" | "infra" | "full";
+  web_port?: number | null;
 }
 
 /** O que é gravado em projects.toml. */
@@ -69,6 +82,27 @@ export interface FolderProposal {
   has_node: boolean;
   docroots: string[];
   already_imported: boolean;
+}
+
+export type PackageRole = "frontend" | "backend" | "app" | "library";
+
+/** Um pacote do monorepo (workspaces do npm/yarn/bun ou pnpm-workspace.yaml). */
+export interface WorkspacePackage {
+  name: string;
+  /** Pasta relativa à raiz, com `/`. */
+  dir: string;
+  role: PackageRole;
+  framework: string | null;
+  scripts: string[];
+  /** Comando, rodado na raiz, que sobe só este pacote. */
+  dev_command: string | null;
+}
+
+export interface Workspace {
+  manager: "npm" | "pnpm" | "yarn" | "bun";
+  tool: string | null;
+  root_command: string | null;
+  packages: WorkspacePackage[];
 }
 
 export function toConfig(p: Project): ProjectConfig {
@@ -130,6 +164,8 @@ const sample = (
   reverb_port: null,
   queues: [],
   queue_connection: null,
+  has_docker: false,
+  docker: null,
   online: false,
 });
 
@@ -138,7 +174,7 @@ let mockProjects: Project[] = [
   sample("blog-pessoal", "php", "new", "8.1", false),
   sample("loja-virtual", "laravel", "imported", "^8.3", true),
   sample("painel-admin", "laravel", "new", "^8.4", true),
-  sample("site-institucional", "node", "imported", null, true),
+  { ...sample("site-institucional", "node", "imported", null, true), has_docker: true },
   sample("sistema-legado", "php", "imported", "^7.4", false, null),
   { ...sample("prototipo-antigo", "php", "missing", null, false), docroot: "" },
 ];
@@ -236,6 +272,21 @@ const mock = {
     already_imported: false,
   }),
   docroots: async (_path: string) => ["", "public"],
+  workspace: async (path: string): Promise<Workspace | null> =>
+    path.endsWith("site-institucional")
+      ? {
+          manager: "pnpm",
+          tool: "Turborepo",
+          root_command: "pnpm dev",
+          packages: [
+            { name: "@site/web", dir: "apps/web", role: "frontend", framework: "Next.js", scripts: ["dev", "build", "lint"], dev_command: "pnpm --filter ./apps/web dev" },
+            { name: "@site/api", dir: "apps/api", role: "backend", framework: "NestJS", scripts: ["dev", "build", "test"], dev_command: "pnpm --filter ./apps/api dev" },
+            { name: "@site/ui", dir: "packages/ui", role: "library", framework: null, scripts: ["build"], dev_command: null },
+            { name: "@site/config", dir: "packages/config", role: "library", framework: null, scripts: [], dev_command: null },
+            { name: "worker", dir: "packages/worker", role: "app", framework: null, scripts: ["dev"], dev_command: "pnpm --filter ./packages/worker dev" },
+          ],
+        }
+      : null,
 };
 
 export const projectsApi = inTauri
@@ -251,5 +302,6 @@ export const projectsApi = inTauri
       unignore: (path: string) => invoke<ProjectsOverview>("unignore_project", { path }),
       inspectFolder: (path: string) => invoke<FolderProposal>("inspect_folder", { path }),
       docroots: (path: string) => invoke<string[]>("project_docroots", { path }),
+      workspace: (path: string) => invoke<Workspace | null>("project_workspace", { path }),
     }
   : mock;

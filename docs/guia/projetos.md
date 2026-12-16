@@ -56,9 +56,44 @@ Um clique roda o comando no projeto, com o PHP dele, sem abrir o terminal:
   executa. Comandos que ficam rodando (`serve`, `tinker`, `queue:work`, `reverb:start`…) são recusados:
   use o terminal do projeto ou os workers.
 - **Composer:** `composer install` e `composer dump-autoload` (também em projetos PHP sem Laravel).
+- **Node** (projetos Node e projetos PHP/Laravel com `package.json`): um botão para cada script do
+  `package.json` (`build`, `test`, `lint`, `typecheck`, `format` primeiro, depois os outros em ordem
+  alfabética, até 24), rodado com o gerenciador do projeto (`npm run`, `pnpm run`, `yarn run`,
+  `bun run`, pelo lockfile) e o Node do projeto. Scripts que não terminam sozinhos (`dev`, `start`,
+  `serve`, `preview`, os de `watch`) ficam de fora: são do servidor do Node. Ganchos do gerenciador
+  (`prebuild`, `postinstall`, `prepare`…) também.
+- **Dependências do Node:** sem `node_modules`, ou com o `package.json`/lockfile mais novo que a última
+  instalação, aparece um aviso com o botão de instalar (`npm install`, `pnpm install`…). Com tudo em
+  dia, o botão fica junto dos scripts.
 
 O resultado aparece logo abaixo, com o tempo e a saída do comando (que abre sozinha se der erro).
-Cada comando tem até 10 minutos para terminar.
+Cada comando tem até 10 minutos para terminar (a instalação do Node, até 15).
+
+### Docker
+
+Projetos com `compose.yaml` ou `docker-compose.yml` na raiz ganham a seção **Docker**. O Larafim só
+consulta o Docker quando a seção é aberta (`docker compose config` e `ps`); nada fica rodando em segundo
+plano, e ele nunca liga o Docker Desktop sozinho: se o Docker estiver parado, a seção avisa.
+
+- **Arquivo:** quando há variantes (`docker-compose.dev.yml`…), escolha qual usar.
+- **Serviços:** cada um com a situação (rodando, parado, sem contêiner), as portas publicadas e os
+  logs. O interruptor marca quais o Larafim sobe. Sem escolha salva, vêm marcados os que um script do
+  `package.json` já sobe (`"dev:infra": "docker compose up redis livekit"`); sem esse script, todos.
+- **Modo:**
+  - **Só pelos botões:** **Subir** (`up -d --wait`), **Parar** (`stop`) e **Remover contêineres**
+    (`down`, com confirmação). Os volumes nunca são apagados.
+  - **Junto com o projeto:** os serviços marcados sobem quando o projeto fica online (antes do servidor
+    do Node, que só começa com eles prontos) e param quando ele desliga ou em **Desligar todos**. Bom
+    para banco, Redis e afins em contêiner, com o app rodando no Larafim.
+  - **Tudo no Docker:** sobe todos os serviços e o Larafim não liga o PHP, o servidor do Node nem os
+    workers (vale também para projetos Laravel/PHP com o app num contêiner); o domínio `.offline` vai
+    para a porta publicada do **serviço web** escolhido.
+- **Porta ocupada:** antes de subir, o Larafim confere as portas publicadas. Se outro programa já usa
+  uma delas (o Redis do Larafim na 6379, por exemplo), ele avisa qual serviço e qual porta, em vez de
+  deixar o Docker falhar.
+
+O nome do projeto no Compose é o de sempre (o da pasta ou `COMPOSE_PROJECT_NAME`): os contêineres são
+os mesmos de quando você roda `docker compose` no terminal.
 
 ## Online e offline
 
@@ -75,6 +110,9 @@ Como funciona por baixo:
   domínio para ele, com WebSocket (o *hot reload* do Vite funciona).
 - **Projetos Laravel + Vite:** o PHP atende o domínio, e o Vite roda ao lado com `APP_URL` apontando
   para o endereço `.offline`.
+- **Projetos com Docker** (modos **Junto com o projeto** e **Tudo no Docker**): o `docker compose up`
+  roda antes do resto e, se falhar, o projeto não fica online. No modo **Tudo no Docker**, o gateway
+  encaminha o domínio para a porta do serviço web.
 
 ## O que o servidor local nunca entrega
 

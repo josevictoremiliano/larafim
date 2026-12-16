@@ -2,13 +2,13 @@
   import { t } from "../lib/i18n.svelte";
   import Glyph, { type GlyphName } from "../lib/Glyph.svelte";
   import type { Project } from "../lib/projects";
-  import { toolsApi, type RunResult } from "../lib/tools";
+  import { toolsApi, type NodeQuickInfo, type RunResult, type RunTool } from "../lib/tools";
 
   // Ações rápidas: um clique roda o comando no projeto (com o PHP dele), sem
   // abrir terminal. A saída da última ação fica logo abaixo.
   let { project }: { project: Project } = $props();
 
-  type Tool = "artisan" | "composer";
+  type Tool = RunTool;
   type Action = { tool: Tool; command: string; label: string; icon: GlyphName };
 
   const artisan = $derived<Action[]>([
@@ -27,13 +27,44 @@
   let showOutput = $state(false);
   let custom = $state("");
 
+  // Node: scripts do package.json e situação do node_modules (lidos ao abrir).
+  let node = $state<NodeQuickInfo | null>(null);
+  function loadNode(path: string) {
+    toolsApi
+      .nodeQuickInfo(path)
+      .then((info) => {
+        if (project.path === path) node = info;
+      })
+      .catch(() => {
+        if (project.path === path) node = null;
+      });
+  }
+
   // Outro projeto: limpa o resultado anterior.
   $effect(() => {
     void project.path;
     last = null;
     custom = "";
     showOutput = false;
+    node = null;
+    if (project.has_node) loadNode(project.path);
   });
+
+  const scriptIcon = (name: string): GlyphName => {
+    const n = name.toLowerCase();
+    if (n.startsWith("build") || n.startsWith("compile")) return "package";
+    if (n.startsWith("test") || n.startsWith("e2e")) return "bug";
+    if (n.startsWith("lint") || n.includes("check")) return "check";
+    if (n.startsWith("format") || n.startsWith("prettier")) return "brush";
+    if (n.startsWith("db") || n.includes("migrate") || n.includes("prisma")) return "database";
+    return "play";
+  };
+  const nodeActions = $derived<Action[]>(
+    (node?.scripts ?? []).map((s) => ({ tool: "node-script", command: s, label: s, icon: scriptIcon(s) })),
+  );
+  const installAction = $derived<Action | null>(
+    node ? { tool: "node-install", command: "install", label: `${node.manager} install`, icon: "refresh" } : null,
+  );
 
   const idOf = (tool: Tool, command: string) => `${tool}:${command}`;
 
@@ -43,11 +74,13 @@
     const id = idOf(tool, cmd);
     const path = project.path;
     running = id;
-    const title = tool === "artisan" ? `php artisan ${cmd}` : `composer ${cmd}`;
+    const title = titleOf(tool, cmd);
     try {
       const result = await toolsApi.projectRun(path, tool, cmd);
       if (project.path !== path) return;
       last = { id, title, result, error: null };
+      // Instalou: o aviso de dependências some.
+      if (tool === "node-install" && result.ok) loadNode(path);
       // Falhou: já mostra a saída para ver o motivo.
       showOutput = !result.ok;
     } catch (e) {
@@ -57,6 +90,13 @@
     } finally {
       running = null;
     }
+  }
+
+  function titleOf(tool: Tool, cmd: string) {
+    if (tool === "artisan") return `php artisan ${cmd}`;
+    if (tool === "composer") return `composer ${cmd}`;
+    if (tool === "node-install") return `${node?.manager ?? "npm"} install`;
+    return `${node?.manager ?? "npm"} run ${cmd}`;
   }
 
   function stateOf(a: Action): "running" | "ok" | "err" | null {
@@ -71,7 +111,7 @@
 
 {#snippet button(a: Action)}
   {@const s = stateOf(a)}
-  <button class="action" class:ok={s === "ok"} class:err={s === "err"} disabled={!!running} title={a.tool === "artisan" ? `php artisan ${a.command}` : `composer ${a.command}`} onclick={() => run(a.tool, a.command)}>
+  <button class="action" class:ok={s === "ok"} class:err={s === "err"} disabled={!!running} title={titleOf(a.tool, a.command)} onclick={() => run(a.tool, a.command)}>
     <Glyph name={a.icon} />
     <span class="label">{a.label}</span>
     {#if s === "running"}
@@ -95,9 +135,40 @@
       </button>
     </form>
   {/if}
-  <div class="grid">
-    {#each composer as a (a.command)}{@render button(a)}{/each}
-  </div>
+  {#if project.kind !== "node"}
+    <div class="grid">
+      {#each composer as a (a.command)}{@render button(a)}{/each}
+    </div>
+  {/if}
+
+  {#if node && node.deps !== "none"}
+    {#if project.kind !== "node"}<div class="caption sub">Node · {node.manager}</div>{/if}
+    {#if !node.manager_found}
+      <div class="notice">
+        <Glyph name="info" size={14} />
+        <span class="caption">{t("O projeto usa o {pm}, que não foi encontrado no PATH.", { pm: node.manager })}</span>
+      </div>
+    {:else if (node.deps === "missing" || node.deps === "stale") && installAction}
+      <div class="notice">
+        <Glyph name="info" size={14} />
+        <span class="caption">
+          {node.deps === "missing"
+            ? t("As dependências não estão instaladas (sem node_modules).")
+            : t("O package.json ou o lockfile mudou depois da última instalação.")}
+        </span>
+        <button class="btn small" disabled={!!running} onclick={() => run("node-install", "install")}>
+          {#if running === idOf("node-install", "install")}<span class="spinner"></span>{/if}
+          {node.manager} install
+        </button>
+      </div>
+    {/if}
+    {#if node.manager_found}
+      <div class="grid">
+        {#each nodeActions as a (a.command)}{@render button(a)}{/each}
+        {#if installAction && node.deps === "ok"}{@render button(installAction)}{/if}
+      </div>
+    {/if}
+  {/if}
 
   {#if last}
     <div class="result" class:err={!!last.error || !last.result?.ok}>
@@ -175,6 +246,30 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sub {
+    margin-top: 4px;
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 10px;
+    border-radius: var(--r-ctrl);
+    border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--stroke));
+    background: color-mix(in srgb, var(--warn) 8%, var(--card));
+  }
+  .notice > :global(.glyph) {
+    color: var(--warn);
+    flex: none;
+  }
+  .notice .caption {
+    flex: 1;
+    min-width: 0;
+  }
+  .notice .btn {
+    flex: none;
+    gap: 6px;
   }
   .custom {
     display: flex;

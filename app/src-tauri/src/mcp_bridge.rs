@@ -5,11 +5,13 @@ mod database;
 mod env;
 mod handoff;
 mod laravel;
+mod node_new;
 mod projects;
 mod runtime;
 mod services;
 mod settings;
 mod tasks;
+mod docker;
 mod workers;
 
 pub(crate) use confirmations::ConfirmationState;
@@ -77,11 +79,13 @@ impl Bridge {
         env::register(&mut tools);
         handoff::register(&mut tools);
         laravel::register(&mut tools);
+        node_new::register(&mut tools);
         runtime::register(&mut tools);
         services::register(&mut tools);
         settings::register(&mut tools);
         tasks::register(&mut tools);
         workers::register(&mut tools);
+        docker::register(&mut tools);
         Self(Arc::new(tools))
     }
 

@@ -185,6 +185,7 @@ pub async fn tray_action(app: AppHandle, action: String) {
     match action.as_str() {
         "main" => crate::show_main_window(&app),
         "new-laravel" => crate::show_main_window_new_laravel(&app),
+        "new-node" => crate::show_main_window_new_node(&app),
         "quit" => {
             tracing::info!("saindo pelo painel da bandeja");
             app.exit(0);
