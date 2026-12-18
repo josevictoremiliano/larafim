@@ -356,23 +356,35 @@
         <button class="btn subtle icon" title={copied ? t("Copiado!") : t("Copiar endereço")} onclick={copyUrl}>
           <Glyph name={copied ? "check" : "link"} />
         </button>
-        {#if project.status !== "missing"}
-          <button class="btn subtle icon" title={t("Logs do projeto")} onclick={() => api.openLogs(project.path)}>
-            <Glyph name="logs" />
-          </button>
+      </div>
+      <div class="path mono" title={project.path}>{project.path}</div>
+      {#if project.status !== "missing"}
+        <div class="shortcuts">
+          {#if imported}
+            <button
+              class="shortcut"
+              title={project.online ? t("Abrir no navegador") : t("Ligue o projeto para abrir")}
+              disabled={!project.online}
+              onclick={() => server.openUrl(url)}
+            >
+              <Glyph name="globe" size={18} /><span>{t("Abrir")}</span>
+            </button>
+          {/if}
           <button
-            class="btn subtle icon"
+            class="shortcut"
             title={t("Abrir terminal na pasta (php e composer com a versão do projeto)")}
             onclick={() => terminal.openTerminal(project.path).catch((e) => (error = String(e)))}
           >
-            <Glyph name="terminal" />
+            <Glyph name="terminal" size={18} /><span>{t("Terminal")}</span>
           </button>
-          <button class="btn subtle icon" title={t("Abrir pasta no Explorador")} onclick={() => api.openFolder(project.path)}>
-            <Glyph name="folderOpen" />
+          <button class="shortcut" title={t("Abrir pasta no Explorador")} onclick={() => api.openFolder(project.path)}>
+            <Glyph name="folderOpen" size={18} /><span>{t("Pasta")}</span>
           </button>
-        {/if}
-      </div>
-      <div class="path mono" title={project.path}>{project.path}</div>
+          <button class="shortcut" title={t("Logs do projeto")} onclick={() => api.openLogs(project.path)}>
+            <Glyph name="logs" size={18} /><span>{t("Logs")}</span>
+          </button>
+        </div>
+      {/if}
     </div>
 
     {#if error}
@@ -416,14 +428,6 @@
             {/if}
           </span>
         </div>
-        <button
-          class="btn subtle icon"
-          title={project.online ? t("Abrir no navegador") : t("Ligue o projeto para abrir")}
-          disabled={!project.online}
-          onclick={() => server.openUrl(url)}
-        >
-          <Glyph name="openExternal" />
-        </button>
         <Toggle
           label={t("Projeto online")}
           checked={project.online}
@@ -464,231 +468,230 @@
       {/if}
     {/if}
 
-    {#if imported && (project.kind !== "node" || project.has_node)}
-      <div class="section">
-        <div class="section-title">
-          <Glyph name="flash" size={14} />
-          {project.kind === "laravel" ? t("Ações rápidas do Laravel") : t("Ações rápidas")}
-        </div>
-        <QuickActions {project} />
-      </div>
-    {/if}
+    <!-- Do uso diário para a configuração. -->
+    <div class="sections">
+      {#if imported && (project.kind !== "node" || project.has_node)}
+        <Collapsible id="commands" icon="flash" title={t("Comandos")} open>
+          <QuickActions {project} />
+        </Collapsible>
+      {/if}
 
-    {#if project.status !== "missing"}
-      <Collapsible id="env" icon="settings" title={t("Ambiente")} summary={envSummary} open={!imported}>
+      {#if imported && project.kind === "laravel"}
+        <Collapsible id="workers" icon="apps" title={t("Workers")} summary={workersSummary}>
+          <WorkersPanel {project} showTitle={false} />
+        </Collapsible>
+      {/if}
 
-        <div class="field">
-          <span>{t("Tipo")}</span>
-          <span class="value">
-            {kindLabel[project.kind]}{project.kind !== "node" && project.has_node ? " + Node" : ""}{workspace ? ` · ${t("monorepo")}` : ""}
-          </span>
-        </div>
-
-        {#if imported}
-          <label class="field">
-            <span>{t("Domínio")}</span>
-            <span class="domain">
-              <input
-                class="input"
-                bind:value={domain}
-                onblur={commitDomain}
-                onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
-                spellcheck="false"
-              />
-              <span class="caption">.{app.config.tld}</span>
-            </span>
-          </label>
-        {/if}
-
-        {#if project.kind !== "node"}
+      {#if imported && project.kind !== "node"}
+        <Collapsible id="services" icon="server" title={t("Serviços")} summary={servicesSummary}>
+          <DbPanel {project} />
           <div class="field">
-            <span>{t("Versão do PHP")}</span>
-            <div class="select">
-              <select
-                disabled={!imported || saving}
-                value={project.php_pin ?? ""}
-                onchange={(e) => save({ php: e.currentTarget.value || null })}
-              >
-                <option value="">
-                  {match?.installed && !project.php_pin ? t("Automática ({v})", { v: match.installed }) : t("Automática")}
-                </option>
-                {#each match?.available ?? [] as minor (minor)}
-                  <option value={minor}>PHP {minor}</option>
-                {/each}
-                {#if project.php_pin && !(match?.available ?? []).includes(project.php_pin)}
-                  <option value={project.php_pin}>{t("PHP {v} (não instalado)", { v: project.php_pin })}</option>
-                {/if}
-              </select>
-            </div>
-          </div>
-          <p class="caption hint">
-            {project.php_request
-              ? t("Pedida pelo projeto: {v}", { v: project.php_request })
-              : t("O projeto não informa a versão do PHP.")}
-          </p>
-          {#if match && !match.installed}
-            <div class="notice warn">
-              <Glyph name="info" size={14} />
-              <span>
-                {project.php_pin
-                  ? t("O PHP {v} não está instalado.", { v: project.php_pin })
-                  : t("Nenhum PHP instalado atende a este projeto.")}
-              </span>
-              <button class="btn" onclick={() => api.openSettings("php")}>
-                {match.suggest ? t("Instalar {v}", { v: match.suggest }) : t("Ver versões")}
-              </button>
-            </div>
-          {/if}
-
-          <div class="field">
-            <span>{t("Pasta pública")}</span>
-            {#if imported}
+            <span>{t("E-mail")}</span>
+            {#key mailKey}
               <div class="select">
-                <select disabled={saving} value={project.docroot} onchange={(e) => save({ docroot: e.currentTarget.value })}>
-                  {#each docroots as d (d)}
-                    <option value={d}>{docrootLabel(d)}</option>
-                  {/each}
-                </select>
-              </div>
-            {:else}
-              <span class="value mono">{docrootLabel(project.docroot)}</span>
-            {/if}
-          </div>
-        {/if}
-
-        {#if project.has_node}
-          <div class="field">
-            <span>{t("Servidor do Node")}</span>
-            <Toggle
-              label={t("Rodar o servidor de desenvolvimento do Node")}
-              checked={project.node_enabled}
-              disabled={!imported || saving}
-              onchange={(v) => save({ node: v, node_command: project.node_command ?? "npm run dev" })}
-            />
-          </div>
-          {#if imported && project.node_enabled}
-            <label class="field">
-              <span>{t("Comando")}</span>
-              <input
-                class="input mono-input"
-                bind:value={nodeCommand}
-                onblur={commitNodeCommand}
-                onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
-                spellcheck="false"
-              />
-            </label>
-          {/if}
-          {#if imported}
-            <div class="field">
-              <span>{t("Versão do Node")}</span>
-              <div class="select">
-                <select
-                  disabled={saving}
-                  value={project.node_pin ?? ""}
-                  onchange={(e) => save({ node_version: e.currentTarget.value || null })}
-                >
-                  <option value="">{t("Automática")}</option>
-                  {#each nodeMajors as m (m)}<option value={m}>Node {m}</option>{/each}
-                  {#if project.node_pin && !nodeMajors.includes(project.node_pin)}
-                    <option value={project.node_pin}>{t("Node {v} (não instalado)", { v: project.node_pin })}</option>
-                  {/if}
-                </select>
-              </div>
-            </div>
-          {/if}
-          {#if project.node_request}
-            <p class="caption hint">{t("Pedido pelo projeto: {v}", { v: project.node_request })}</p>
-          {/if}
-          {#if imported && (project.kind === "node" || project.node_enabled)}
-            <DevPanel path={project.path} online={project.online} />
-          {/if}
-        {/if}
-      </Collapsible>
-    {/if}
-
-    {#if imported && workspace}
-      <Collapsible id="packages" icon="layers" title={t("Pacotes")} summary={packagesSummary} open>
-        <PackagesPanel
-          {project}
-          {workspace}
-          disabled={saving}
-          onuse={(command) => {
-            nodeCommand = command;
-            save({ node: true, node_command: command });
-          }}
-        />
-      </Collapsible>
-    {/if}
-
-    {#if imported && project.has_docker}
-      <Collapsible id="docker" icon="package" title="Docker" summary={dockerSummary}>
-        <DockerPanel {project} />
-      </Collapsible>
-    {/if}
-
-    {#if imported}
-      <Collapsible id="aliases" icon="globe" title={t("Domínios extras")} summary={aliasesSummary}>
-        <AliasesPanel {project} {onchange} showTitle={false} />
-      </Collapsible>
-    {/if}
-
-    {#if imported && project.kind !== "node"}
-      <Collapsible id="services" icon="server" title={t("Serviços")} summary={servicesSummary}>
-        <DbPanel {project} />
-        <div class="field">
-          <span>{t("E-mail")}</span>
-          {#key mailKey}
-            <div class="select">
-              <select value={project.mail ?? "none"} onchange={(e) => chooseMail(e.currentTarget.value)}>
-                <option value="none">{t("Não gerenciado")}</option>
-                <option value="mailpit">{t("Mailpit (caixa local)")}</option>
-              </select>
-            </div>
-          {/key}
-        </div>
-        {#if project.mail === "mailpit"}
-          <button class="btn wide" onclick={() => toolsApi.openMailpit().catch((e) => (error = String(e)))}>
-            <Glyph name="mail" /> {t("Abrir caixa de e-mails")}
-          </button>
-        {/if}
-        <div class="field">
-          <span>{t("Storage")}</span>
-          {#key storageKey}
-            <div class="select">
-              <select value={project.storage ?? "none"} onchange={(e) => chooseStorage(e.currentTarget.value)}>
-                <option value="none">{t("Não gerenciado")}</option>
-                <option value="s3">{t("S3 local (RustFS)")}</option>
-              </select>
-            </div>
-          {/key}
-        </div>
-        {#if project.storage === "s3"}
-          <button class="btn wide" onclick={() => s3.open().catch((e) => (error = String(e)))}>
-            <Glyph name="openExternal" /> {t("Abrir painel do storage")}
-          </button>
-        {/if}
-        {#if project.kind === "laravel"}
-          <div class="field">
-            <span>Redis</span>
-            {#key redisKey}
-              <div class="select">
-                <select value={project.queue_connection ?? "none"} disabled={redisBusy} onchange={(e) => chooseRedis(e.currentTarget.value)}>
+                <select value={project.mail ?? "none"} onchange={(e) => chooseMail(e.currentTarget.value)}>
                   <option value="none">{t("Não gerenciado")}</option>
-                  <option value="redis">{t("Redis do Larafim (filas)")}</option>
+                  <option value="mailpit">{t("Mailpit (caixa local)")}</option>
                 </select>
               </div>
             {/key}
           </div>
-          {#if installingPredis}<InstallProgress path={project.path} label={t("Instalando predis/predis…")} />{/if}
-        {/if}
-      </Collapsible>
-    {/if}
+          {#if project.mail === "mailpit"}
+            <button class="btn wide" onclick={() => toolsApi.openMailpit().catch((e) => (error = String(e)))}>
+              <Glyph name="mail" /> {t("Abrir caixa de e-mails")}
+            </button>
+          {/if}
+          <div class="field">
+            <span>{t("Storage")}</span>
+            {#key storageKey}
+              <div class="select">
+                <select value={project.storage ?? "none"} onchange={(e) => chooseStorage(e.currentTarget.value)}>
+                  <option value="none">{t("Não gerenciado")}</option>
+                  <option value="s3">{t("S3 local (RustFS)")}</option>
+                </select>
+              </div>
+            {/key}
+          </div>
+          {#if project.storage === "s3"}
+            <button class="btn wide" onclick={() => s3.open().catch((e) => (error = String(e)))}>
+              <Glyph name="openExternal" /> {t("Abrir painel do storage")}
+            </button>
+          {/if}
+          {#if project.kind === "laravel"}
+            <div class="field">
+              <span>Redis</span>
+              {#key redisKey}
+                <div class="select">
+                  <select value={project.queue_connection ?? "none"} disabled={redisBusy} onchange={(e) => chooseRedis(e.currentTarget.value)}>
+                    <option value="none">{t("Não gerenciado")}</option>
+                    <option value="redis">{t("Redis do Larafim (filas)")}</option>
+                  </select>
+                </div>
+              {/key}
+            </div>
+            {#if installingPredis}<InstallProgress path={project.path} label={t("Instalando predis/predis…")} />{/if}
+          {/if}
+        </Collapsible>
+      {/if}
 
-    {#if imported && project.kind === "laravel"}
-      <Collapsible id="workers" icon="apps" title={t("Workers")} summary={workersSummary}>
-        <WorkersPanel {project} showTitle={false} />
-      </Collapsible>
-    {/if}
+      {#if imported && workspace}
+        <Collapsible id="packages" icon="layers" title={t("Pacotes")} summary={packagesSummary} open>
+          <PackagesPanel
+            {project}
+            {workspace}
+            disabled={saving}
+            onuse={(command) => {
+              nodeCommand = command;
+              save({ node: true, node_command: command });
+            }}
+          />
+        </Collapsible>
+      {/if}
+
+      {#if imported && project.has_docker}
+        <Collapsible id="docker" icon="package" title="Docker" summary={dockerSummary}>
+          <DockerPanel {project} />
+        </Collapsible>
+      {/if}
+
+      {#if project.status !== "missing"}
+        <Collapsible id="env" icon="settings" title={t("Ambiente")} summary={envSummary} open={!imported}>
+
+          <div class="field">
+            <span>{t("Tipo")}</span>
+            <span class="value">
+              {kindLabel[project.kind]}{project.kind !== "node" && project.has_node ? " + Node" : ""}{workspace ? ` · ${t("monorepo")}` : ""}
+            </span>
+          </div>
+
+          {#if imported}
+            <label class="field">
+              <span>{t("Domínio")}</span>
+              <span class="domain">
+                <input
+                  class="input"
+                  bind:value={domain}
+                  onblur={commitDomain}
+                  onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+                  spellcheck="false"
+                />
+                <span class="caption">.{app.config.tld}</span>
+              </span>
+            </label>
+          {/if}
+
+          {#if project.kind !== "node"}
+            <div class="field">
+              <span>{t("Versão do PHP")}</span>
+              <div class="select">
+                <select
+                  disabled={!imported || saving}
+                  value={project.php_pin ?? ""}
+                  onchange={(e) => save({ php: e.currentTarget.value || null })}
+                >
+                  <option value="">
+                    {match?.installed && !project.php_pin ? t("Automática ({v})", { v: match.installed }) : t("Automática")}
+                  </option>
+                  {#each match?.available ?? [] as minor (minor)}
+                    <option value={minor}>PHP {minor}</option>
+                  {/each}
+                  {#if project.php_pin && !(match?.available ?? []).includes(project.php_pin)}
+                    <option value={project.php_pin}>{t("PHP {v} (não instalado)", { v: project.php_pin })}</option>
+                  {/if}
+                </select>
+              </div>
+            </div>
+            <p class="caption hint">
+              {project.php_request
+                ? t("Pedida pelo projeto: {v}", { v: project.php_request })
+                : t("O projeto não informa a versão do PHP.")}
+            </p>
+            {#if match && !match.installed}
+              <div class="notice warn">
+                <Glyph name="info" size={14} />
+                <span>
+                  {project.php_pin
+                    ? t("O PHP {v} não está instalado.", { v: project.php_pin })
+                    : t("Nenhum PHP instalado atende a este projeto.")}
+                </span>
+                <button class="btn" onclick={() => api.openSettings("php")}>
+                  {match.suggest ? t("Instalar {v}", { v: match.suggest }) : t("Ver versões")}
+                </button>
+              </div>
+            {/if}
+
+            <div class="field">
+              <span>{t("Pasta pública")}</span>
+              {#if imported}
+                <div class="select">
+                  <select disabled={saving} value={project.docroot} onchange={(e) => save({ docroot: e.currentTarget.value })}>
+                    {#each docroots as d (d)}
+                      <option value={d}>{docrootLabel(d)}</option>
+                    {/each}
+                  </select>
+                </div>
+              {:else}
+                <span class="value mono">{docrootLabel(project.docroot)}</span>
+              {/if}
+            </div>
+          {/if}
+
+          {#if project.has_node}
+            <div class="field">
+              <span>{t("Servidor do Node")}</span>
+              <Toggle
+                label={t("Rodar o servidor de desenvolvimento do Node")}
+                checked={project.node_enabled}
+                disabled={!imported || saving}
+                onchange={(v) => save({ node: v, node_command: project.node_command ?? "npm run dev" })}
+              />
+            </div>
+            {#if imported && project.node_enabled}
+              <label class="field">
+                <span>{t("Comando")}</span>
+                <input
+                  class="input mono-input"
+                  bind:value={nodeCommand}
+                  onblur={commitNodeCommand}
+                  onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+                  spellcheck="false"
+                />
+              </label>
+            {/if}
+            {#if imported}
+              <div class="field">
+                <span>{t("Versão do Node")}</span>
+                <div class="select">
+                  <select
+                    disabled={saving}
+                    value={project.node_pin ?? ""}
+                    onchange={(e) => save({ node_version: e.currentTarget.value || null })}
+                  >
+                    <option value="">{t("Automática")}</option>
+                    {#each nodeMajors as m (m)}<option value={m}>Node {m}</option>{/each}
+                    {#if project.node_pin && !nodeMajors.includes(project.node_pin)}
+                      <option value={project.node_pin}>{t("Node {v} (não instalado)", { v: project.node_pin })}</option>
+                    {/if}
+                  </select>
+                </div>
+              </div>
+            {/if}
+            {#if project.node_request}
+              <p class="caption hint">{t("Pedido pelo projeto: {v}", { v: project.node_request })}</p>
+            {/if}
+            {#if imported && (project.kind === "node" || project.node_enabled)}
+              <DevPanel path={project.path} online={project.online} />
+            {/if}
+          {/if}
+        </Collapsible>
+      {/if}
+
+      {#if imported}
+        <Collapsible id="aliases" icon="globe" title={t("Domínios extras")} summary={aliasesSummary}>
+          <AliasesPanel {project} {onchange} showTitle={false} />
+        </Collapsible>
+      {/if}
+    </div>
 
     {#if imported}
       <div class="footer">
@@ -836,17 +839,45 @@
     display: none;
   }
 
-  .section {
+  .sections {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding-top: 4px;
+    gap: 4px;
   }
-  .section-title {
+  .sections:empty {
+    display: none;
+  }
+  .shortcuts {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 4px;
+    margin-top: 12px;
+  }
+  .shortcut {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 2px;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    height: 54px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .shortcut:hover:not(:disabled) {
+    background: var(--subtle-hover);
+  }
+  .shortcut:active:not(:disabled) {
+    background: var(--subtle-press);
+    color: var(--text-2);
+  }
+  .shortcut:disabled {
+    color: var(--text-disabled);
   }
   .field {
     display: flex;

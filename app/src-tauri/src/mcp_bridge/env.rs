@@ -21,6 +21,8 @@ struct PreviewArgs {
 #[schemars(crate = "larafim_mcp::schemars")]
 struct UndoArgs {
     project_id: PathBuf,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
 }
 

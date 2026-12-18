@@ -25,6 +25,7 @@ pub fn save_config(app: AppHandle, state: State<'_, AppState>, mut config: AppCo
     let mut current = state.config.lock().map_err(|e| e.to_string())?;
     // O canal do MCP só muda por `mcp_set_enabled`, que liga e desliga o canal junto.
     config.mcp_enabled = current.mcp_enabled;
+    config.mcp_full_access = current.mcp_full_access;
     let (previous, config) = persist_config(&state, &mut current, config)?;
     drop(current);
     notify_config(&app, &previous, &config);

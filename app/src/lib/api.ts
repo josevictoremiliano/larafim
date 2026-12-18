@@ -18,6 +18,8 @@ export interface AppConfig {
   check_updates: boolean;
   /** Canal do MCP ligado (muda só por `mcpApi.setEnabled`). */
   mcp_enabled: boolean;
+  /** Acesso completo do MCP (muda só por `mcpApi.setFullAccess`). */
+  mcp_full_access: boolean;
   debug_log: boolean;
   onboarding_done: boolean;
   default_php?: string | null;
@@ -56,6 +58,7 @@ export let mockConfig: AppConfig = {
   keep_in_tray: true,
   check_updates: true,
   mcp_enabled: false,
+  mcp_full_access: false,
   debug_log: false,
   onboarding_done: false,
 };

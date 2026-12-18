@@ -128,6 +128,8 @@ function mockCatalog(): McpFeature[] | null {
 export interface McpStatus {
   /** A pessoa ligou o MCP em Configurações. */
   enabled: boolean;
+  /** Aplica sem prévia, roda o Artisan e vê as saídas. */
+  full_access: boolean;
   /** O canal está aberto agora. */
   listening: boolean;
   /** Chamadas de ferramenta em andamento. */
@@ -142,6 +144,7 @@ export interface McpStatus {
 // No navegador, `?mcp=on` mostra o canal ligado e com atividade.
 let mockStatus: McpStatus = {
   enabled: mockMode === "on",
+  full_access: false,
   listening: mockMode === "on",
   active_calls: 0,
   running_tasks: mockMode === "on" ? 1 : 0,
@@ -155,10 +158,16 @@ export const mcpApi = inTauri
       openVscode: () => invoke<void>("mcp_open_vscode"),
       status: () => invoke<McpStatus>("mcp_status"),
       setEnabled: (enabled: boolean) => invoke<McpStatus>("mcp_set_enabled", { enabled }),
+      setFullAccess: (enabled: boolean) => invoke<McpStatus>("mcp_set_full_access", { enabled }),
     }
   : {
       ...mock,
       status: async () => mockStatus,
+      setFullAccess: async (enabled: boolean) => {
+        mockStatus = { ...mockStatus, full_access: enabled };
+        mockEmit("mcp:status", mockStatus);
+        return mockStatus;
+      },
       setEnabled: async (enabled: boolean) => {
         mockStatus = { ...mockStatus, enabled, listening: enabled, active_calls: 0 };
         mockEmit("mcp:status", mockStatus);

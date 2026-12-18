@@ -40,6 +40,9 @@ pub struct AppConfig {
     /// Canal local do MCP ligado. Desligado por padrão: o assistente de IA só
     /// alcança o app depois que a pessoa liga em Configurações › MCP.
     pub mcp_enabled: bool,
+    /// Acesso completo do MCP: o assistente aplica mudanças sem a prévia
+    /// obrigatória e roda comandos nos projetos. Só a interface liga.
+    pub mcp_full_access: bool,
     pub onboarding_done: bool,
     /// Minor do PHP usado no terminal fora de projetos ("8.4"). Vazio = mais novo instalado.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +66,58 @@ pub struct AppConfig {
     /// Redis opcional (filas e cache), rodando no Docker ou no WSL2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redis: Option<RedisConfig>,
+    /// Serviços que ligam junto com o Larafim, mesmo sem projeto online
+    /// (ver [`AutostartService`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub autostart_services: Vec<String>,
+}
+
+/// Serviço que pode ligar junto com o Larafim. Lista fechada: o texto vem do
+/// arquivo, da interface ou do MCP e nunca vira comando.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutostartService {
+    MariaDb,
+    Postgres,
+    Mailpit,
+    S3,
+    Redis,
+    /// MariaDB próprio de um projeto (`own:<pasta>`).
+    Own(PathBuf),
+}
+
+impl AutostartService {
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "mariadb" => Self::MariaDb,
+            "postgres" => Self::Postgres,
+            "mailpit" => Self::Mailpit,
+            "s3" => Self::S3,
+            "redis" => Self::Redis,
+            _ => {
+                let path = text.strip_prefix("own:")?;
+                let ok = path.len() <= 1024 && !path.chars().any(char::is_control) && Path::new(path).is_absolute();
+                return ok.then(|| Self::Own(PathBuf::from(path)));
+            }
+        })
+    }
+
+    pub fn id(&self) -> String {
+        match self {
+            Self::MariaDb => "mariadb".into(),
+            Self::Postgres => "postgres".into(),
+            Self::Mailpit => "mailpit".into(),
+            Self::S3 => "s3".into(),
+            Self::Redis => "redis".into(),
+            Self::Own(path) => format!("own:{}", path.display()),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Own(a), Self::Own(b)) => crate::store::same_path(a, b),
+            _ => self == other,
+        }
+    }
 }
 
 /// Onde o Redis do Larafim roda: nativo no Windows (padrão), Docker ou WSL2.
@@ -145,6 +200,7 @@ impl Default for AppConfig {
             check_updates: true,
             debug_log: false,
             mcp_enabled: false,
+            mcp_full_access: false,
             onboarding_done: false,
             default_php: None,
             db_version: None,
@@ -154,6 +210,7 @@ impl Default for AppConfig {
             s3_secret: None,
             db_connections: Vec::new(),
             redis: None,
+            autostart_services: Vec::new(),
         }
     }
 }
@@ -199,6 +256,21 @@ impl AppConfig {
             r.validate()?;
         }
         Ok(())
+    }
+
+    /// Serviços que ligam com o Larafim. Entradas desconhecidas (arquivo
+    /// editado à mão) são ignoradas.
+    pub fn autostart(&self) -> Vec<AutostartService> {
+        self.autostart_services.iter().filter_map(|s| AutostartService::parse(s)).collect()
+    }
+
+    pub fn set_autostart(&mut self, service: &AutostartService, enabled: bool) {
+        let mut list = self.autostart();
+        list.retain(|s| !s.same(service));
+        if enabled {
+            list.push(service.clone());
+        }
+        self.autostart_services = list.iter().map(AutostartService::id).collect();
     }
 
     /// URL completa de um projeto, com a porta quando não for a 80.
@@ -269,6 +341,34 @@ mod tests {
         assert_eq!(cfg.project_url("loja"), "http://loja.offline");
         cfg.http_port = 8080;
         assert_eq!(cfg.project_url("loja"), "http://loja.offline:8080");
+    }
+
+    #[test]
+    fn autostart_aceita_so_servicos_conhecidos() {
+        for evil in ["", "mysql", "mariadb & calc", "MARIADB", "../mariadb", "own:", "own:relativo", "own:C:\\a\r\nb", "service:redis"] {
+            assert!(AutostartService::parse(evil).is_none(), "{evil:?}");
+        }
+        let mut cfg = AppConfig { autostart_services: vec!["calc.exe".into(), "postgres".into()], ..Default::default() };
+        assert_eq!(cfg.autostart(), [AutostartService::Postgres]);
+        cfg.set_autostart(&AutostartService::MariaDb, true);
+        cfg.set_autostart(&AutostartService::MariaDb, true);
+        assert_eq!(cfg.autostart_services, ["postgres", "mariadb"]);
+        cfg.set_autostart(&AutostartService::Postgres, false);
+        assert_eq!(cfg.autostart_services, ["mariadb"]);
+    }
+
+    #[test]
+    fn autostart_de_banco_proprio_compara_a_pasta() {
+        let mut cfg = AppConfig::default();
+        cfg.set_autostart(&AutostartService::parse(r"own:C:\www\Loja").unwrap(), true);
+        cfg.set_autostart(&AutostartService::parse(r"own:c:\www\loja").unwrap(), false);
+        assert!(cfg.autostart_services.is_empty());
+    }
+
+    #[test]
+    fn mcp_comeca_desligado_e_sem_acesso_completo() {
+        let cfg = AppConfig::default();
+        assert!(!cfg.mcp_enabled && !cfg.mcp_full_access);
     }
 
     #[test]

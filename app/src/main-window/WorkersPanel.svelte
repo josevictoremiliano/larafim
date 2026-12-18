@@ -168,33 +168,28 @@
 
 {#if showTitle}<div class="section-title">{t("Workers")}</div>{/if}
 {#each workers as w (w)}
+  {@const on = project.workers.includes(w)}
   {@const running = status[w]?.state === "running" || status[w]?.state === "starting"}
+  {@const failed = on && project.online && status[w]?.state === "exited"}
   <div class="worker">
-    <span class="dot" class:on={running && project.workers.includes(w)}></span>
-    <div class="text">
+    <span class="dot" class:on={running && on} class:bad={failed}></span>
+    <div class="text" title={labels[w].hint}>
       <span>{labels[w].title}</span>
-      <span class="caption">{labels[w].hint} · {stateText(w)}</span>
+      <span class="caption" class:bad-text={failed}>{stateText(w)}</span>
     </div>
-    <button
-      class="btn subtle icon"
-      title={t("Ver saída")}
-      disabled={!(logs[w]?.length)}
-      onclick={() => (open = open === w ? null : w)}
-    >
-      <Glyph name={open === w ? "chevronDown" : "terminal"} />
-    </button>
-    {#if w === "queue"}
-      <button class="btn subtle icon" title={t("Filas processadas")} onclick={() => (editingQueues ? (editingQueues = false) : editQueues())}>
-        <Glyph name="settings" />
+    {#if logs[w]?.length}
+      <button class="btn subtle icon" class:pressed={open === w} aria-expanded={open === w} title={t("Ver saída")} onclick={() => (open = open === w ? null : w)}>
+        <Glyph name="logs" />
       </button>
     {/if}
-    <Toggle
-      label={t("Worker {name}", { name: labels[w].title })}
-      checked={project.workers.includes(w)}
-      disabled={busy === w}
-      onchange={(v) => toggle(w, v)}
-    />
+    <Toggle label={t("Worker {name}", { name: labels[w].title })} checked={on} disabled={busy === w} onchange={(v) => toggle(w, v)} />
   </div>
+  {#if w === "queue" && on && !editingQueues}
+    <div class="queue-line caption">
+      <span>{project.queues.length ? t("Filas: {list}", { list: project.queues.join(", ") }) : t("Só a fila padrão")}</span>
+      <button class="link" title={t("Filas processadas")} onclick={editQueues}>{t("Editar")}</button>
+    </div>
+  {/if}
   {#if w === "reverb" && installingReverb}
     <InstallProgress path={project.path} label={t("instalando o Reverb…")} />
   {/if}
@@ -239,10 +234,38 @@
     display: flex;
     flex-direction: column;
   }
-  .text .caption {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .text .caption::first-letter {
+    text-transform: uppercase;
+  }
+  .text .caption.bad-text {
+    color: var(--err);
+  }
+  .dot.bad {
+    background: var(--err);
+  }
+  .pressed {
+    background: var(--selected);
+  }
+  .queue-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 0 0 6px 18px;
+  }
+  .queue-line span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent-text);
+  }
+  .link:hover {
+    text-decoration: underline;
   }
   pre {
     margin: 0;

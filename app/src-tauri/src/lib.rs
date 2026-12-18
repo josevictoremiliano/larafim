@@ -25,6 +25,7 @@ mod packaged;
 mod pg;
 mod redis;
 mod s3;
+mod service_autostart;
 mod service_info;
 mod services;
 mod terminal;
@@ -100,6 +101,7 @@ pub fn run() {
         .manage(server::ServerState::new())
         .manage(services::ServicesState::default())
         .manage(pg::PgState::default())
+        .manage(service_autostart::AutostartState::default())
         .manage(tools::ToolsState::default())
         .manage(node_create::NodeCreateState::default())
         .manage(updates::UpdateState::default())
@@ -110,6 +112,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             service_info::service_info,
+            service_autostart::service_autostart,
+            service_autostart::service_autostart_set,
             commands::save_config,
             commands::patch_config,
             commands::app_info,
@@ -236,6 +240,7 @@ pub fn run() {
             mcp_settings::mcp_open_vscode,
             mcp_bridge::mcp_status,
             mcp_bridge::mcp_set_enabled,
+            mcp_bridge::mcp_set_full_access,
             services::suggest_own_port,
             services::own_start,
             services::own_stop,

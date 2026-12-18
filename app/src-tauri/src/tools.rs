@@ -1167,7 +1167,7 @@ async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
     reverb_enable_locked(app, &guard).await
 }
 
-async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> Result<(), String> {
+pub(crate) async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> Result<(), String> {
     let path = guard.path();
     let mut view = view_of(app, path)?;
     if view.kind != ProjectKind::Laravel {
