@@ -97,6 +97,13 @@ export interface ServiceInfo {
   env: [string, string][];
 }
 
+/** Serviços que ligam junto com o Larafim ("mariadb", "own:<pasta>"…). */
+export interface AutostartInfo {
+  services: string[];
+  /** Falhas da última abertura, por serviço. */
+  errors: Record<string, string>;
+}
+
 export interface DetectedDb {
   port: number;
   kind: "mysql" | "mariadb";
@@ -117,7 +124,18 @@ const mockBackups: Backup[] = [
   { file: "C:\\b\\loja_virtual-20261120-142200.sql", name: "loja_virtual-20261120-142200.sql", size: 48213, modified: 1795190000 },
 ];
 
+let mockAutostart: string[] = ["mailpit"];
+
 const mock = {
+  autostart: async (): Promise<AutostartInfo> => ({
+    services: [...mockAutostart],
+    errors: new URLSearchParams(location.search).has("autostart-error") ? { mailpit: "a porta 1025 (Mailpit) está ocupada por outro programa" } : {},
+  }),
+  setAutostart: async (service: string, enabled: boolean): Promise<AutostartInfo> => {
+    mockAutostart = mockAutostart.filter((s) => s !== service);
+    if (enabled) mockAutostart.push(service);
+    return { services: [...mockAutostart], errors: {} };
+  },
   overview: async (_refresh = false): Promise<ServicesOverview> => ({
     rows: rows.map((r) => ({ ...r })),
     catalog_error: null,
@@ -207,6 +225,9 @@ let mockConnections: ConnectionInfo[] = [];
 export const services = inTauri
   ? {
       overview: (refresh = false) => invoke<ServicesOverview>("services_overview", { refresh }),
+      autostart: () => invoke<AutostartInfo>("service_autostart"),
+      setAutostart: (service: string, enabled: boolean) =>
+        invoke<AutostartInfo>("service_autostart_set", { service, enabled }),
       install: (major: string) => invoke<void>("maria_install", { major }),
       remove: (major: string) => invoke<void>("maria_remove", { major }),
       start: () => invoke<void>("maria_start"),

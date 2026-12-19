@@ -96,7 +96,7 @@ async fn config_set(app: AppHandle, args: ConfigSet) -> ToolResult {
     if let Some(token) = args.confirmation_token {
         let effect = config_effect(&current, &next);
         super::confirmations::consume(&app, &token, "config_set", "config", &effect)?;
-    } else if requires_config_confirmation(&current, &next) {
+    } else if requires_config_confirmation(&current, &next) && !super::full_access(&app) {
         return Err(ToolError::new(
             "confirmation_required",
             t!("Gere uma prévia em config_preview e confirme a operação."),
@@ -149,6 +149,17 @@ struct CertificateRequest {
 }
 
 async fn https_trust_request(app: AppHandle, args: CertificateRequest) -> ToolResult {
+    if super::full_access(&app) && !matches!(args.action, CertificateAction::OpenFolder) {
+        // Quem decide é o aviso do Windows na tela; aqui só se faz o pedido.
+        let trust = matches!(args.action, CertificateAction::Trust);
+        tauri::async_runtime::spawn(async move {
+            let result = if trust { https::https_trust(app).await } else { https::https_untrust(app).await };
+            if let Err(e) = result {
+                tracing::warn!("certificado pelo MCP: {e}");
+            }
+        });
+        return Ok(json!({ "status": "needs_user", "action": args.action, "prompt": "windows", "check_with": "https_get" }));
+    }
     crate::show_settings_window(&app, "network");
     Ok(json!({ "status": "needs_user", "action": args.action, "section": "network" }))
 }
@@ -158,6 +169,15 @@ async fn hosts_status(app: AppHandle, _: NoArgs) -> ToolResult {
 }
 
 async fn hosts_sync_request(app: AppHandle, _: NoArgs) -> ToolResult {
+    if super::full_access(&app) {
+        // O aviso de administrador aparece para a pessoa responder.
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = crate::server::fix_hosts(app).await {
+                tracing::warn!("hosts pelo MCP: {}", e.message);
+            }
+        });
+        return Ok(json!({ "status": "needs_user", "action": "fix_hosts", "prompt": "uac", "check_with": "hosts_status" }));
+    }
     crate::show_main_window(&app);
     Ok(json!({ "status": "needs_user", "action": "fix_hosts", "section": "projects" }))
 }
@@ -225,6 +245,8 @@ async fn app_update_install_preview(app: AppHandle, _: NoArgs) -> ToolResult {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
 struct InstallUpdate {
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
 }
 
@@ -279,6 +301,8 @@ struct LogTarget {
 #[schemars(crate = "larafim_mcp::schemars")]
 struct ClearLog {
     target: LogTarget,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
 }
 
@@ -376,8 +400,8 @@ pub(super) fn register(tools: &mut super::Tools) {
     );
     tools.add(
         "https_trust_request",
-        "Abrir opções do certificado HTTPS",
-        "Abre Rede para a pessoa instalar, remover ou acessar o certificado.",
+        "Pedir mudança no certificado HTTPS",
+        "Abre Rede para a pessoa instalar, remover ou acessar o certificado. Com o Acesso completo, mostra direto o aviso do Windows para a pessoa responder.",
         false,
         https_trust_request,
     );
@@ -390,8 +414,8 @@ pub(super) fn register(tools: &mut super::Tools) {
     );
     tools.add(
         "hosts_fix",
-        "Abrir correção do arquivo hosts",
-        "Abre Projetos para a pessoa solicitar e aprovar a correção do arquivo hosts.",
+        "Pedir correção do arquivo hosts",
+        "Abre Projetos para a pessoa aprovar a correção do arquivo hosts. Com o Acesso completo, mostra direto o aviso de administrador para a pessoa responder.",
         false,
         hosts_sync_request,
     );

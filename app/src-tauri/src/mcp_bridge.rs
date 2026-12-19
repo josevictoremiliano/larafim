@@ -4,6 +4,7 @@ mod confirmations;
 mod database;
 mod env;
 mod handoff;
+mod extras;
 mod laravel;
 mod node_new;
 mod projects;
@@ -17,7 +18,7 @@ mod workers;
 pub(crate) use confirmations::ConfirmationState;
 pub(crate) use tasks::TaskState;
 
-use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, Mutex}};
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
 
 use larafim_mcp::{Feature, NoArgs, ToolError, ToolResult, ToolSpec, schemars::JsonSchema};
 use serde::{Serialize, de::DeserializeOwned};
@@ -86,6 +87,7 @@ impl Bridge {
         tasks::register(&mut tools);
         workers::register(&mut tools);
         docker::register(&mut tools);
+        extras::register(&mut tools);
         Self(Arc::new(tools))
     }
 
@@ -100,7 +102,12 @@ impl Bridge {
 
 /// Estado do canal local, para Configurações › MCP e o rodapé da janela.
 #[derive(Default)]
-pub(crate) struct McpRuntime(Mutex<Runtime>);
+pub(crate) struct McpRuntime {
+    inner: Mutex<Runtime>,
+    /// Cópia de `mcp_full_access`: as confirmações são conferidas com a
+    /// configuração já travada, e travar de novo pararia o app.
+    full_access: AtomicBool,
+}
 
 #[derive(Default)]
 struct Runtime {
@@ -114,6 +121,7 @@ struct Runtime {
 #[derive(Clone, Serialize)]
 pub(crate) struct McpStatus {
     enabled: bool,
+    full_access: bool,
     listening: bool,
     active_calls: usize,
     running_tasks: usize,
@@ -123,7 +131,7 @@ pub(crate) struct McpStatus {
 
 fn with_runtime<T>(app: &AppHandle, change: impl FnOnce(&mut Runtime) -> T) -> T {
     let state = app.state::<McpRuntime>();
-    let mut runtime = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = state.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     change(&mut runtime)
 }
 
@@ -131,11 +139,41 @@ fn enabled(app: &AppHandle) -> bool {
     app.state::<crate::AppState>().config.lock().is_ok_and(|config| config.mcp_enabled)
 }
 
+/// A pessoa liberou tudo em Configurações › MCP.
+fn full_access(app: &AppHandle) -> bool {
+    app.state::<McpRuntime>().full_access.load(Ordering::SeqCst)
+}
+
+fn require_full_access(app: &AppHandle) -> Result<(), ToolError> {
+    if full_access(app) {
+        return Ok(());
+    }
+    Err(ToolError::new("full_access_required", larafim_core::t!("Esta função precisa do Acesso completo. Peça para a pessoa ligar em Configurações › MCP.")))
+}
+
+/// Saída de comando para a IA: só o fim, que é onde fica o erro.
+fn tail(text: &str) -> &str {
+    const MAX: usize = 64 * 1024;
+    let mut start = text.len().saturating_sub(MAX);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+/// Falha de comando: a mensagem real pode ter credenciais do projeto, então
+/// só sai com o Acesso completo.
+fn command_failed(full: bool, real: &str, generic: &str) -> ToolError {
+    ToolError::new("command_failed", if full && !real.is_empty() { tail(real) } else { generic })
+}
+
 fn status(app: &AppHandle) -> McpStatus {
     let enabled = enabled(app);
+    let full_access = full_access(app);
     let running_tasks = tasks::running_ids(app).map(|ids| ids.len()).unwrap_or(0);
     with_runtime(app, |runtime| McpStatus {
         enabled,
+        full_access,
         listening: runtime.server.is_some(),
         active_calls: runtime.active_calls,
         running_tasks,
@@ -175,6 +213,8 @@ impl Drop for CallGuard {
 
 /// Ao iniciar o app, abre o canal só se a pessoa ligou o MCP.
 pub(crate) fn start(app: &AppHandle) {
+    let full = app.state::<crate::AppState>().config.lock().is_ok_and(|config| config.mcp_full_access);
+    app.state::<McpRuntime>().full_access.store(full, Ordering::SeqCst);
     if enabled(app) {
         open_channel(app);
     }
@@ -268,9 +308,54 @@ pub(crate) fn mcp_set_enabled(app: AppHandle, enabled: bool) -> Result<McpStatus
     Ok(status)
 }
 
+/// Liga ou desliga o Acesso completo. Como o canal, só a interface muda: a IA
+/// não pode se dar mais permissão.
+#[tauri::command]
+pub(crate) fn mcp_set_full_access(app: AppHandle, enabled: bool) -> Result<McpStatus, String> {
+    let state = app.state::<crate::AppState>();
+    let mut current = state.config.lock().map_err(|e| e.to_string())?;
+    if current.mcp_full_access != enabled {
+        let mut next = current.clone();
+        next.mcp_full_access = enabled;
+        let (previous, config) = crate::commands::persist_config(&state, &mut current, next)?;
+        drop(current);
+        crate::commands::notify_config(&app, &previous, &config);
+        tracing::info!(enabled, "acesso completo do MCP alterado");
+    } else {
+        drop(current);
+    }
+    // Só depois de gravar: se a gravação falha, nada muda.
+    app.state::<McpRuntime>().full_access.store(enabled, Ordering::SeqCst);
+    let status = status(&app);
+    let _ = app.emit("mcp:status", &status);
+    Ok(status)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn falha_de_comando_so_mostra_a_saida_com_acesso_completo() {
+        let real = "SQLSTATE[28000] senha=segredo";
+        assert!(!command_failed(false, real, "Falhou.").message.contains("segredo"));
+        assert!(command_failed(true, real, "Falhou.").message.contains("SQLSTATE"));
+        assert_eq!(command_failed(true, "", "Falhou.").message, "Falhou.");
+        // Corta no começo sem partir um caractere no meio.
+        let long = "é".repeat(64 * 1024);
+        assert!(tail(&long).len() <= 64 * 1024 && tail(&long).starts_with('é'));
+    }
+
+    // Nenhuma ferramenta liga o canal nem o Acesso completo.
+    #[test]
+    fn ia_nao_muda_as_proprias_permissoes() {
+        for tool in Bridge::new().features() {
+            assert!(!tool.name.contains("mcp") && !tool.name.contains("full_access"), "{}", tool.name);
+        }
+        for patch in [serde_json::json!({ "mcp_full_access": true }), serde_json::json!({ "mcp_enabled": true })] {
+            assert!(serde_json::from_value::<crate::commands::ConfigPatch>(patch).is_err());
+        }
+    }
 
     // Monta o catálogo inteiro como o app faz ao abrir: um schema inválido
     // entra em pânico aqui, e não na mão da pessoa.

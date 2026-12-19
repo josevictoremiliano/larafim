@@ -55,7 +55,7 @@ async fn shims_install(app: AppHandle, _: NoArgs) -> ToolResult {
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct ConfirmVersion { version: String, confirmation_token: String }
+struct ConfirmVersion { version: String, #[serde(default)] confirmation_token: String }
 
 fn php_snapshot(app: &AppHandle, minor: &str) -> Vec<larafim_runtimes::php::InstalledPhp> {
     larafim_runtimes::php::list_installed(&app.state::<AppState>().paths.php_dir()).into_iter().filter(|p| p.minor == minor).collect()
@@ -121,7 +121,7 @@ struct PathChange { enabled: bool }
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct ConfirmPath { enabled: bool, confirmation_token: String }
+struct ConfirmPath { enabled: bool, #[serde(default)] confirmation_token: String }
 async fn shims_path_preview(app: AppHandle, args: PathChange) -> ToolResult {
     let snapshot = (terminal::user_path_snapshot(&app.state::<AppState>()), args.enabled);
     super::confirmations::preview(&app, "shims_set_path", "user_path", &snapshot,
@@ -146,7 +146,7 @@ struct XdebugChange { version: String, enabled: bool }
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct ConfirmXdebug { version: String, enabled: bool, confirmation_token: String }
+struct ConfirmXdebug { version: String, enabled: bool, #[serde(default)] confirmation_token: String }
 fn xdebug_snapshot(php: &larafim_runtimes::php::InstalledPhp, enabled: bool) -> Result<serde_json::Value, ToolError> {
     let ini = php.ini();
     let bytes = match std::fs::metadata(&ini) {

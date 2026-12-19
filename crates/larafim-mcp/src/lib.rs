@@ -152,7 +152,10 @@ impl ServerHandler for LarafimMcp {
             .with_instructions(
                 "Larafim gerencia PHP, Node e bancos locais no Windows. Abra o aplicativo para \
                  disponibilizar as operações da instância local. Com o aplicativo fechado, \
-                 projects_list consulta os projetos salvos.",
+                 projects_list consulta os projetos salvos. Ferramentas com confirmation_token pedem \
+                 antes a prévia correspondente, a não ser que a pessoa tenha ligado o Acesso completo \
+                 em Configurações › MCP. O código full_access_required indica que a função depende \
+                 dessa opção; só a pessoa pode ligá-la.",
             )
     }
 

@@ -4,8 +4,8 @@
   import type { Project } from "../lib/projects";
   import { toolsApi, type NodeQuickInfo, type RunResult, type RunTool } from "../lib/tools";
 
-  // Ações rápidas: um clique roda o comando no projeto (com o PHP dele), sem
-  // abrir terminal. A saída da última ação fica logo abaixo.
+  // Comandos do projeto: um clique roda (com o PHP e o Node dele), sem abrir
+  // terminal. Uma aba por ferramenta; a saída da última ação fica embaixo.
   let { project }: { project: Project } = $props();
 
   type Tool = RunTool;
@@ -18,8 +18,8 @@
     { tool: "artisan", command: "optimize:clear", label: t("Limpar otimizações"), icon: "layers" },
   ]);
   const composer = $derived<Action[]>([
-    { tool: "composer", command: "install", label: "composer install", icon: "package" },
-    { tool: "composer", command: "dump-autoload", label: "dump-autoload", icon: "refresh" },
+    { tool: "composer", command: "install", label: t("Instalar dependências"), icon: "package" },
+    { tool: "composer", command: "dump-autoload", label: t("Atualizar autoload"), icon: "refresh" },
   ]);
 
   let running = $state<string | null>(null);
@@ -47,6 +47,7 @@
     custom = "";
     showOutput = false;
     node = null;
+    showAll = false;
     if (project.has_node) loadNode(project.path);
   });
 
@@ -63,8 +64,32 @@
     (node?.scripts ?? []).map((s) => ({ tool: "node-script", command: s, label: s, icon: scriptIcon(s) })),
   );
   const installAction = $derived<Action | null>(
-    node ? { tool: "node-install", command: "install", label: `${node.manager} install`, icon: "refresh" } : null,
+    node ? { tool: "node-install", command: "install", label: t("Instalar dependências"), icon: "package" } : null,
   );
+
+  type Tab = "artisan" | "composer" | "node";
+  const tabs = $derived<{ id: Tab; label: string }[]>([
+    ...(project.kind === "laravel" ? [{ id: "artisan" as const, label: "Laravel" }] : []),
+    ...(project.kind !== "node" ? [{ id: "composer" as const, label: "Composer" }] : []),
+    ...(node && node.deps !== "none" ? [{ id: "node" as const, label: "Node" }] : []),
+  ]);
+  let picked = $state<Tab | null>(null);
+  const tab = $derived(tabs.find((x) => x.id === picked)?.id ?? tabs[0]?.id ?? null);
+
+  // Muitos scripts viram um paredão: mostra os primeiros e o resto a pedido.
+  const FEW = 6;
+  let showAll = $state(false);
+  const nodeShown = $derived(showAll || nodeActions.length <= FEW + 1 ? nodeActions : nodeActions.slice(0, FEW));
+
+  function tabKey(e: KeyboardEvent) {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step || !tab) return;
+    e.preventDefault();
+    const i = tabs.findIndex((x) => x.id === tab);
+    picked = tabs[(i + step + tabs.length) % tabs.length].id;
+    const list = (e.currentTarget as HTMLElement).parentElement;
+    list?.querySelectorAll<HTMLElement>("[role=tab]")[tabs.findIndex((x) => x.id === picked)]?.focus();
+  }
 
   const idOf = (tool: Tool, command: string) => `${tool}:${command}`;
 
@@ -109,64 +134,75 @@
   const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1).replace(".", ",")} s`);
 </script>
 
-{#snippet button(a: Action)}
+{#snippet row(a: Action)}
   {@const s = stateOf(a)}
-  <button class="action" class:ok={s === "ok"} class:err={s === "err"} disabled={!!running} title={titleOf(a.tool, a.command)} onclick={() => run(a.tool, a.command)}>
+  {@const command = titleOf(a.tool, a.command)}
+  <button class="action" class:err={s === "err"} disabled={!!running} title={command} onclick={() => run(a.tool, a.command)}>
     <Glyph name={a.icon} />
     <span class="label">{a.label}</span>
     {#if s === "running"}
       <span class="spinner" aria-label={t("Rodando…")}></span>
     {:else if s === "ok"}
-      <Glyph name="check" size={14} />
+      <span class="done"><Glyph name="check" size={14} /></span>
+    {:else if a.label !== a.command}
+      <span class="command mono">{a.tool === "node-install" ? `${node?.manager ?? "npm"} install` : a.command}</span>
     {/if}
   </button>
 {/snippet}
 
 <div class="actions">
-  {#if project.kind === "laravel"}
-    <div class="grid">
-      {#each artisan as a (a.command)}{@render button(a)}{/each}
-    </div>
-    <form class="custom" onsubmit={(e) => (e.preventDefault(), run("artisan", custom))}>
-      <span class="prefix mono">php artisan</span>
-      <input class="input mono" bind:value={custom} placeholder={t("comando")} spellcheck="false" autocomplete="off" aria-label={t("Comando do artisan")} />
-      <button class="btn" type="submit" disabled={!!running || !custom.trim()} title={t("Executar")}>
-        {#if running === idOf("artisan", custom.trim())}<span class="spinner"></span>{:else}<Glyph name="play" />{/if}
-      </button>
-    </form>
-  {/if}
-  {#if project.kind !== "node"}
-    <div class="grid">
-      {#each composer as a (a.command)}{@render button(a)}{/each}
+  {#if tabs.length > 1}
+    <div class="tabs" role="tablist" aria-label={t("Comandos")}>
+      {#each tabs as x (x.id)}
+        <button role="tab" aria-selected={tab === x.id} tabindex={tab === x.id ? 0 : -1} onclick={() => (picked = x.id)} onkeydown={tabKey}>{x.label}</button>
+      {/each}
     </div>
   {/if}
 
-  {#if node && node.deps !== "none"}
-    {#if project.kind !== "node"}<div class="caption sub">Node · {node.manager}</div>{/if}
+  {#if tab === "artisan"}
+    <div class="list">
+      {#each artisan as a (a.command)}{@render row(a)}{/each}
+    </div>
+    <form class="custom" onsubmit={(e) => (e.preventDefault(), run("artisan", custom))}>
+      <input class="input mono" bind:value={custom} placeholder="php artisan …" spellcheck="false" autocomplete="off" aria-label={t("Comando do artisan")} />
+      <button class="btn icon" type="submit" disabled={!!running || !custom.trim()} title={t("Executar")}>
+        {#if running === idOf("artisan", custom.trim())}<span class="spinner"></span>{:else}<Glyph name="play" />{/if}
+      </button>
+    </form>
+  {:else if tab === "composer"}
+    <div class="list">
+      {#each composer as a (a.command)}{@render row(a)}{/each}
+    </div>
+  {:else if tab === "node" && node}
     {#if !node.manager_found}
       <div class="notice">
         <Glyph name="info" size={14} />
         <span class="caption">{t("O projeto usa o {pm}, que não foi encontrado no PATH.", { pm: node.manager })}</span>
       </div>
-    {:else if (node.deps === "missing" || node.deps === "stale") && installAction}
-      <div class="notice">
-        <Glyph name="info" size={14} />
-        <span class="caption">
-          {node.deps === "missing"
-            ? t("As dependências não estão instaladas (sem node_modules).")
-            : t("O package.json ou o lockfile mudou depois da última instalação.")}
-        </span>
-        <button class="btn small" disabled={!!running} onclick={() => run("node-install", "install")}>
-          {#if running === idOf("node-install", "install")}<span class="spinner"></span>{/if}
-          {node.manager} install
+    {:else}
+      {#if (node.deps === "missing" || node.deps === "stale") && installAction}
+        <div class="notice">
+          <Glyph name="info" size={14} />
+          <span class="caption">
+            {node.deps === "missing"
+              ? t("As dependências não estão instaladas (sem node_modules).")
+              : t("O package.json ou o lockfile mudou depois da última instalação.")}
+          </span>
+          <button class="btn small" disabled={!!running} title={`${node.manager} install`} onclick={() => run("node-install", "install")}>
+            {#if running === idOf("node-install", "install")}<span class="spinner"></span>{/if}
+            {t("Instalar")}
+          </button>
+        </div>
+      {/if}
+      <div class="list">
+        {#if installAction && node.deps === "ok"}{@render row(installAction)}{/if}
+        {#each nodeShown as a (a.command)}{@render row(a)}{/each}
+      </div>
+      {#if nodeShown.length < nodeActions.length}
+        <button class="btn subtle more" onclick={() => (showAll = true)}>
+          {t("Mostrar mais {n}", { n: nodeActions.length - nodeShown.length })}
         </button>
-      </div>
-    {/if}
-    {#if node.manager_found}
-      <div class="grid">
-        {#each nodeActions as a (a.command)}{@render button(a)}{/each}
-        {#if installAction && node.deps === "ok"}{@render button(installAction)}{/if}
-      </div>
+      {/if}
     {/if}
   {/if}
 
@@ -197,58 +233,103 @@
     flex-direction: column;
     gap: 6px;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
+  /* Abas no estilo do Windows 11: texto com a linha de destaque embaixo. */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin: 0 -4px;
+  }
+  .tabs button {
+    position: relative;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-ctrl);
+    background: transparent;
+    color: var(--text-2);
+  }
+  .tabs button:hover {
+    background: var(--subtle-hover);
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .tabs button[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 2px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .list {
+    display: flex;
+    flex-direction: column;
+    margin: 0 -8px;
   }
   .action {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-width: 0;
-    height: 34px;
-    padding: 0 10px;
-    border: 1px solid var(--stroke);
+    min-height: 34px;
+    padding: 0 8px;
+    border: 0;
     border-radius: var(--r-ctrl);
-    background: var(--card);
-    color: inherit;
-    font: inherit;
-    font-size: 12px;
+    background: transparent;
     text-align: left;
   }
   .action:hover:not(:disabled) {
-    background: var(--layer);
+    background: var(--subtle-hover);
   }
   .action:active:not(:disabled) {
-    opacity: 0.8;
+    background: var(--subtle-press);
   }
   .action:disabled {
-    opacity: 0.6;
+    color: var(--text-2);
   }
   .action:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline-offset: -2px;
   }
   .action > :global(.glyph:first-child) {
     color: var(--text-2);
-    flex: none;
   }
-  .action.ok > :global(.glyph:last-child) {
-    color: var(--ok);
-  }
-  .action.err {
-    border-color: color-mix(in srgb, var(--err) 50%, var(--stroke));
+  .action.err,
+  .action.err > :global(.glyph:first-child) {
+    color: var(--err);
   }
   .label {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .sub {
-    margin-top: 4px;
+  /* O comando real é só apoio: ele cede espaço antes do nome. */
+  .command {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .done {
+    display: inline-flex;
+    color: var(--ok);
+  }
+  .more {
+    align-self: flex-start;
+    height: 28px;
+    margin-left: -8px;
+    padding: 0 8px;
+    color: var(--accent-text);
+    font-size: 12px;
   }
   .notice {
     display: flex;
@@ -275,11 +356,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  .prefix {
-    flex: none;
-    font-size: 12px;
-    color: var(--text-2);
   }
   .custom input {
     flex: 1;

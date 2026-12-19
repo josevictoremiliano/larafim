@@ -202,8 +202,8 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
     do `docker.exe` entre aspas, recusando `"` e `%` nele.
   - A saída do `docker compose config` vem com os segredos do `.env` já substituídos: só os nomes dos
     serviços e as portas publicadas saem dela. Ela não vai para log, interface nem MCP.
-  - Nunca `-v` (os volumes ficam) nem `-p`. O MCP só sobe e para; remover contêineres fica no painel,
-    com confirmação.
+  - Nunca `-v` (os volumes ficam) nem `-p`. Remover contêineres pede confirmação no painel;
+    pelo MCP, só com o **Acesso completo**.
   - O Larafim não inicia o Docker Desktop nem outro serviço do sistema.
 - O **Novo projeto Node** ([`node_create.rs`](../app/src-tauri/src/node_create.rs)) só monta texto fixo
   de uma lista no código (`NODE_TEMPLATES`) com o nome do projeto, que aceita só letras minúsculas,
@@ -245,6 +245,15 @@ estiver ligado: o token de confirmação prova que houve prévia, não que a pes
 domínio local, início com o Windows, pastas de projetos e verificação de atualizações exigem prévia
 em `config_set`, e certificado e `hosts` só abrem a tela para a pessoa decidir.
 
+O **Acesso completo** vem desligado e também só muda pela interface (`mcp_set_full_access`, com aviso);
+`config_set` e a gravação normal das configurações não conseguem ligá-lo. Ligado, o token de
+confirmação deixa de ser obrigatório (um token enviado continua sendo conferido), e ficam liberados o
+Artisan, as saídas e logs, os segredos dos serviços e as senhas de conexões. Na prática, o assistente
+passa a executar código dos projetos e a ler dados que podem ser sensíveis. O que não muda: a
+validação dos argumentos, a lista fechada do Composer, o fluxo do `.env` com cópia, o SHA-256 dos
+downloads e os avisos do Windows, que só a pessoa responde. O acesso completo não apaga volumes do
+Docker nem altera as próprias permissões.
+
 O cliente de IA executa `larafim-mcp.exe` e usa a entrada e saída do processo. O servidor disponibiliza
 `projects_list` em modo de leitura e valida os argumentos antes de acessar os arquivos. A ferramenta
 retorna caminhos e metadados dos projetos consultados. A seção MCP das Configurações gera o link do VS
@@ -252,8 +261,15 @@ Code com um esquema fixo e inclui apenas a configuração local do executável e
 definida explicitamente. O VS Code apresenta a configuração para revisão.
 
 Ao editar uma conexão de banco pelo MCP, a senha salva fica vinculada ao mesmo tipo, endereço, porta
-e usuário. Use a interface para mudar esses campos em uma conexão com senha, cadastrar uma senha ou
-escolher a pasta dos executáveis do cliente de banco.
+e usuário: ela nunca é enviada para outro destino, e mudar esses campos exige informar a senha de
+novo. Cadastrar senha ou escolher a pasta dos executáveis do cliente só funciona com o acesso
+completo; sem ele, use a interface.
+
+### Serviços que iniciam com o Larafim
+
+`autostart_services` aceita só uma lista fechada (`mariadb`, `postgres`, `mailpit`, `s3`, `redis`) ou
+`own:<pasta>` de um projeto com MariaDB próprio. Valores desconhecidos no arquivo são ignorados, e
+nenhum deles vira linha de comando. Nada é baixado na abertura: serviço não instalado só gera o aviso.
 
 ## Testes
 

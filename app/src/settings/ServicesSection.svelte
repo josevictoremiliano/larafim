@@ -4,9 +4,11 @@
   import { api, onEvent } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import { confirm } from "../lib/php";
+  import Toggle from "../lib/Toggle.svelte";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import {
     services,
+    type AutostartInfo,
     type ConnectionInfo,
     type ConnectionInput,
     type DetectedDb,
@@ -31,6 +33,21 @@
   let redisPort = $state(6379);
   let connections = $state<ConnectionInfo[]>([]);
   let detected = $state<DetectedDb[]>([]);
+
+  let autostart = $state<AutostartInfo>({ services: [], errors: {} });
+  async function loadAutostart() {
+    autostart = await services.autostart().catch(() => autostart);
+  }
+  // O Windows não diferencia maiúsculas no caminho do projeto.
+  const startsWithApp = (id: string) => autostart.services.some((s) => s.toLowerCase() === id.toLowerCase());
+  async function setAutostart(id: string, enabled: boolean) {
+    error = null;
+    try {
+      autostart = await services.setAutostart(id, enabled);
+    } catch (e) {
+      error = String(e);
+    }
+  }
 
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -82,6 +99,7 @@
     loadS3();
     loadRedis();
     loadConnections();
+    loadAutostart();
     loadInfo();
   }
 
@@ -92,6 +110,7 @@
     loadS3();
     loadRedis();
     loadConnections();
+    loadAutostart();
     const stops = [
       onEvent("services-changed", loadAll),
       onEvent<{ received: number; total: number | null }>("s3:progress", (p) => (s3progress = p)),
@@ -513,7 +532,7 @@
 <header class="page-head">
   <div>
     <h1>{t("Serviços")}</h1>
-    <p class="caption">{t("Ficam desligados e só sobem quando algum projeto precisa — ou quando você liga aqui.")}</p>
+    <p class="caption">{t("Sobem quando um projeto precisa ou quando você liga aqui. Se quiser algum sempre pronto, ative \"Iniciar com o Larafim\" nele.")}</p>
   </div>
   <button class="btn" disabled={!overview || !pgView} onclick={() => (adding = true)}><Glyph name="add" /> {t("Adicionar serviço")}</button>
 </header>
@@ -564,7 +583,7 @@
                   <span class="caption">{progressText(item.download)}</span>
                   <ProgressBar value={progressValue(item.download)} />
                 {:else}
-                  <span class="caption">{item.sub}</span>
+                  <span class="caption">{item.sub}{!item.external && startsWithApp(item.id) ? ` · ${t("inicia com o Larafim")}` : ""}</span>
                 {/if}
               </div>
               {#if item.external}
@@ -602,8 +621,26 @@
           {/if}
         </span>
 
+        {#if autostart.errors[item.id] && !item.running}
+          <div class="infobar err start-error">
+            <Glyph name="info" />
+            <span>{t("Não ligou junto com o Larafim: {e}", { e: autostart.errors[item.id] })}</span>
+          </div>
+        {/if}
+
         <!-- Configuração -->
         <div class="section-title">{t("Configuração")}</div>
+        {#if !item.external}
+          <div class="kv">
+            <span>{t("Iniciar com o Larafim")}</span>
+            <Toggle
+              label={t("Iniciar {name} com o Larafim", { name: item.name })}
+              checked={startsWithApp(item.id)}
+              disabled={!!item.download}
+              onchange={(v) => setAutostart(item.id, v)}
+            />
+          </div>
+        {/if}
         {#if item.kind === "mariadb" && overview}
           <div class="kv">
             <span>{t("Versão em uso")}</span>
@@ -898,6 +935,14 @@
     margin-bottom: 8px;
     background: color-mix(in srgb, var(--err) 12%, var(--card));
     user-select: text;
+  }
+  .start-error {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
   }
   .infobar.found {
     align-items: center;

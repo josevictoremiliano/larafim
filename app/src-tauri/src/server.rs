@@ -585,6 +585,8 @@ pub fn start(app: &AppHandle) {
         });
 
         forward_dev_events(&app);
+        // Os bancos escolhidos para ligar junto vêm primeiro.
+        crate::service_autostart::start_databases(&app).await;
         // Liga o MariaDB se algum projeto online usa ele.
         let wants_db = views(&app.state::<AppState>()).iter().any(|v| v.online && v.database.as_deref() == Some("mariadb"));
         if wants_db && let Err(e) = crate::services::start_maria(&app).await {
@@ -650,6 +652,8 @@ pub fn start(app: &AppHandle) {
             tracing::warn!("servidor não iniciou: {}", e.message);
             let _ = app.emit("server-error", &e);
         }
+        // Por último: o Redis no Docker ou no WSL pode demorar e não segura os projetos.
+        crate::service_autostart::start_others(&app).await;
     });
 }
 

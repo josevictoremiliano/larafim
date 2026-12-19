@@ -9,6 +9,12 @@ Regras gerais:
 
 - **Desligados por padrão.** Sobem quando um projeto que usa o serviço fica online, ou quando você
   liga na mão.
+- **Iniciar com o Larafim.** Para ter um serviço sempre pronto, ligue essa opção no painel dele
+  (MariaDB, PostgreSQL, MariaDB próprio de um projeto, Mailpit, S3 ou Redis). Vale a partir da próxima
+  abertura do Larafim e não muda o que está rodando agora. Se o serviço não subir (porta ocupada, por
+  exemplo), o motivo aparece no painel dele. Conexões com bancos que você já tem não entram: o
+  Larafim não liga esses servidores. Para subir junto com o PC, ligue também a inicialização com o
+  Windows nas Configurações.
 - **Só em `127.0.0.1`.** Nenhum serviço aceita conexões de outros computadores da rede.
 - **Downloads conferidos.** Todo binário é conferido pelo SHA-256 publicado pela fonte oficial antes
   de ser extraído.

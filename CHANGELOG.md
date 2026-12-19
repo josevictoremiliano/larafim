@@ -3,6 +3,29 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## Próxima versão
+
+### Serviços
+
+- **Iniciar com o Larafim:** cada serviço (MariaDB, PostgreSQL, MariaDB próprio, Mailpit, S3, Redis)
+  pode ligar assim que o Larafim abre. Se algum não subir, o motivo aparece em *Configurações ›
+  Serviços*.
+
+### Painel do projeto
+
+- **Reorganizado:** atalhos com nome no topo (Abrir, Terminal, Pasta, Logs) e seções na ordem do uso
+  diário.
+- **Comandos** em abas (Laravel, Composer, Node), em lista e sem nomes cortados, com o comando real ao
+  lado.
+- **Workers** mais limpos: situação por extenso, falha em vermelho e as filas em linha própria.
+
+### Assistentes de IA (MCP)
+
+- **Acesso completo** (desligado por padrão): o assistente usa os recursos sem prévia obrigatória, roda
+  o Artisan e lê saídas e logs.
+- Novas funções: trocar o banco, backup e restauração, ligar o Reverb, início automático e detalhes dos
+  serviços, logs e configuração do Docker, e abrir pastas e painéis no Windows.
+
 ## v0.4.0
 
 ### Monorepos

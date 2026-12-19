@@ -50,6 +50,11 @@ pub(super) fn clear(app: &AppHandle) {
 pub(super) fn consume(
     app: &AppHandle, token: &str, action: &str, target: &str, snapshot: &impl Serialize,
 ) -> Result<(), ToolError> {
+    // Com o Acesso completo a prévia é opcional; um token enviado continua conferido.
+    if token.is_empty() && super::full_access(app) {
+        tracing::info!(action, target, "MCP aplicou sem prévia (acesso completo)");
+        return Ok(());
+    }
     let snapshot = serde_json::to_vec(snapshot).map_err(|error| ToolError::new("error", error.to_string()))?;
     let state = app.state::<ConfirmationState>();
     let mut previews = state.0.lock().map_err(|_| ToolError::new("error", "Prévias indisponíveis."))?;

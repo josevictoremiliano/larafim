@@ -2,6 +2,7 @@
   import { i18n, plural, t } from "../lib/i18n.svelte";
   import { mcpApi, mcpConfigJson, readFeatures, type McpInfo, type McpStatus } from "../lib/mcp";
   import { onEvent } from "../lib/api";
+  import { confirm } from "../lib/php";
   import Glyph from "../lib/Glyph.svelte";
   import Toggle from "../lib/Toggle.svelte";
   import { app } from "../lib/state.svelte";
@@ -57,6 +58,27 @@
     try {
       channel = await mcpApi.setEnabled(on);
       status = on ? t("MCP ligado.") : t("MCP desligado.");
+    } catch (e) {
+      error = t("Não deu para mudar o MCP: {e}", { e: String(e) });
+    } finally {
+      switching = false;
+    }
+  }
+
+  async function setFullAccess(on: boolean) {
+    error = null;
+    if (on) {
+      const ok = await confirm(
+        t("O assistente poderá aplicar mudanças sem a prévia do Larafim, rodar comandos do Artisan nos projetos, trocar e restaurar bancos e ler logs e saídas, que podem conter senhas. Ligue só para assistentes em que você confia."),
+        t("Acesso completo"),
+        t("Ligar"),
+      );
+      if (!ok) return;
+    }
+    switching = true;
+    try {
+      channel = await mcpApi.setFullAccess(on);
+      status = on ? t("Acesso completo ligado.") : t("Acesso completo desligado.");
     } catch (e) {
       error = t("Não deu para mudar o MCP: {e}", { e: String(e) });
     } finally {
@@ -129,6 +151,17 @@
   >
     <Toggle label={t("Permitir acesso por MCP")} checked={channel.enabled} disabled={switching} onchange={setEnabled} />
   </SettingRow>
+  {#if channel.enabled}
+    <SettingRow
+      icon="flash"
+      title={t("Acesso completo")}
+      description={channel.full_access
+        ? t("O assistente usa todos os recursos sem prévia obrigatória. Avisos do Windows (administrador e certificado) continuam com você.")
+        : t("Desligado: mudanças sensíveis passam por uma prévia, e comandos livres, senhas e saídas ficam bloqueados.")}
+    >
+      <Toggle label={t("Acesso completo")} checked={channel.full_access} disabled={switching} onchange={setFullAccess} />
+    </SettingRow>
+  {/if}
   {#if channel.error}
     <div class="infobar err" role="alert"><Glyph name="info" /><span>{channel.error}</span></div>
   {:else if channel.enabled && channel.running_tasks}

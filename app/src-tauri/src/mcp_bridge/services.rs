@@ -322,6 +322,8 @@ impl RemoveService {
 #[schemars(crate = "larafim_mcp::schemars")]
 struct RemoveServiceArgs {
     selection: RemoveService,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
 }
 

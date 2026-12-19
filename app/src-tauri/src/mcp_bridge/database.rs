@@ -27,6 +27,19 @@ struct ConnectionSaveArgs {
     host: String,
     port: u16,
     user: String,
+    /// Senha (só com o Acesso completo). Sem ela, a senha salva é mantida.
+    #[serde(default)]
+    password: Option<String>,
+    /// Pasta com os programas do servidor, como mysqldump.exe (só com o Acesso completo).
+    #[serde(default)]
+    client_dir: Option<PathBuf>,
+}
+
+impl ConnectionSaveArgs {
+    /// Senha entra em texto puro e a pasta escolhe executáveis.
+    fn needs_full_access(&self) -> bool {
+        self.password.is_some() || self.client_dir.is_some()
+    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize, larafim_mcp::schemars::JsonSchema)]
@@ -49,10 +62,27 @@ async fn connections_detect(app: AppHandle, _: NoArgs) -> ToolResult {
     output(crate::dbconn::db_detect(app).await)
 }
 
+/// Com o Acesso completo a IA vê o motivo real; sem ele, só a frase genérica.
+fn detail(app: &AppHandle) -> impl Fn(String) -> ToolError + use<> {
+    let full = super::full_access(app);
+    move |message| if full { ToolError::new("error", message) } else { error(message) }
+}
+
 async fn connection_test(app: AppHandle, args: ConnectionArgs) -> ToolResult {
-    let connection = crate::dbconn::find(&app, &args.id).map_err(error)?;
-    let client = crate::dbconn::client_for(&app, &connection).map_err(error)?;
-    output(client.version().await.map_err(error)?)
+    let detail = detail(&app);
+    let connection = crate::dbconn::find(&app, &args.id).map_err(&detail)?;
+    let client = crate::dbconn::client_for(&app, &connection).map_err(&detail)?;
+    output(client.version().await.map_err(&detail)?)
+}
+
+/// Testa os dados antes de salvar, como o botão Testar do diálogo.
+async fn connection_try(app: AppHandle, args: ConnectionSaveArgs) -> ToolResult {
+    super::require_full_access(&app)?;
+    let saved = app.state::<crate::AppState>().config.lock().unwrap().db_connections.clone();
+    let connection = prepare_connection(args, &saved)?;
+    let detail = detail(&app);
+    let client = crate::dbconn::client_for(&app, &connection).map_err(&detail)?;
+    Ok(serde_json::json!({"version": client.version().await.map_err(&detail)?}))
 }
 
 fn prepare_connection(
@@ -69,13 +99,19 @@ fn prepare_connection(
                 .ok_or_else(|| ToolError::new("not_found", "Conexão não encontrada."))
         })
         .transpose()?;
+    if args.client_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+        return Err(ToolError::new("invalid_input", "client_dir precisa ser um caminho absoluto."));
+    }
+    let (new_password, new_client_dir) = (args.password.is_some(), args.client_dir.is_some());
     let input =
         serde_json::from_value(serde_json::to_value(args).map_err(|_| error(String::new()))?)
             .map_err(|_| ToolError::new("invalid_input", "Conexão inválida."))?;
     let mut connection = crate::dbconn::to_connection(input, connections)
         .map_err(|_| ToolError::new("invalid_input", "Conexão inválida."))?;
     if let Some(existing) = existing {
-        if !existing.password_protected.is_empty()
+        // A senha salva não vai para outro servidor: ele precisa de uma senha nova.
+        if !new_password
+            && !existing.password_protected.is_empty()
             && (existing.kind != connection.kind
                 || existing.host != connection.host
                 || existing.port != connection.port
@@ -86,13 +122,17 @@ fn prepare_connection(
                 "Altere o destino da conexão com senha pela interface do Larafim.",
             ));
         }
-        // A pasta pode selecionar executáveis. Só a interface pode configurá-la.
-        connection.client_dir = existing.client_dir.clone();
+        if !new_client_dir {
+            connection.client_dir = existing.client_dir.clone();
+        }
     }
     Ok(connection)
 }
 
 async fn connection_save(app: AppHandle, args: ConnectionSaveArgs) -> ToolResult {
+    if args.needs_full_access() {
+        super::require_full_access(&app)?;
+    }
     let state = app.state::<crate::AppState>();
     let mut cfg = state.config.lock().unwrap();
     let connection = prepare_connection(args, &cfg.db_connections)?;
@@ -122,13 +162,15 @@ async fn project_own_db_suggest_port(app: AppHandle, args: ProjectArgs) -> ToolR
 
 async fn project_own_db_start(app: AppHandle, args: ProjectArgs) -> ToolResult {
     let path = super::projects::registered_path(&app, &args.project_id)?;
-    crate::services::own_start(app, path).await.map_err(error)?;
+    let detail = detail(&app);
+    crate::services::own_start(app, path).await.map_err(detail)?;
     output(())
 }
 
 async fn project_own_db_stop(app: AppHandle, args: ProjectArgs) -> ToolResult {
     let path = super::projects::registered_path(&app, &args.project_id)?;
-    crate::services::own_stop(app, path).await.map_err(error)?;
+    let detail = detail(&app);
+    crate::services::own_stop(app, path).await.map_err(detail)?;
     output(())
 }
 
@@ -151,6 +193,8 @@ struct MailPreviewArgs {
 #[schemars(crate = "larafim_mcp::schemars")]
 struct MailApplyArgs {
     project_id: PathBuf,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
     #[serde(default)]
     kind: MailKind,
@@ -238,7 +282,7 @@ struct StoragePreviewArgs { project_id: PathBuf, kind: StorageKind }
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct StorageApplyArgs { project_id: PathBuf, kind: StorageKind, confirmation_token: String }
+struct StorageApplyArgs { project_id: PathBuf, kind: StorageKind, #[serde(default)] confirmation_token: String }
 
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -247,6 +291,10 @@ enum StorageKind { S3, None }
 
 fn configured_s3_secret(app: &AppHandle) -> Result<Option<String>, ToolError> {
     let encrypted = app.state::<crate::AppState>().config.lock().unwrap().s3_secret.clone();
+    // Sem credencial ainda: com o Acesso completo ela é gerada, como na interface.
+    if encrypted.is_none() && super::full_access(app) {
+        return crate::s3::secret(app).map(Some).map_err(|message| ToolError::new("error", message));
+    }
     encrypted.map(|value| crate::secret::unprotect(&value)
         .map_err(|_| ToolError::new("needs_user", "A credencial S3 existente não pode ser lida. Confira a configuração no Larafim."))).transpose()
 }
@@ -331,7 +379,7 @@ async fn storage_apply(app: AppHandle, args: StorageApplyArgs) -> ToolResult {
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct RemoveConnectionArgs { id: String, confirmation_token: String }
+struct RemoveConnectionArgs { id: String, #[serde(default)] confirmation_token: String }
 
 fn connection_removal_snapshot(connection: &DbConnection, projects: &[larafim_core::ProjectConfig]) -> serde_json::Value {
     use sha2::{Digest, Sha256};
@@ -368,55 +416,185 @@ async fn connection_remove(app: AppHandle, args: RemoveConnectionArgs) -> ToolRe
     output(())
 }
 
+// `flatten` não combina com `deny_unknown_fields`: os campos vão repetidos.
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct DbChoice { project_id: PathBuf, kind: DbKind }
+struct DbChoice {
+    project_id: PathBuf,
+    kind: DbKind,
+    /// Conexão salva (id de connections_list). Só com `external`.
+    #[serde(default)]
+    connection_id: Option<String>,
+    /// Versão (ex.: 11.8) e porta do MariaDB próprio. Só com `mariadb-own`.
+    #[serde(default)]
+    own: Option<OwnChoice>,
+}
+
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-struct ConfirmDbChoice { project_id: PathBuf, kind: DbKind, confirmation_token: String }
-#[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
+struct ConfirmDbChoice {
+    project_id: PathBuf,
+    kind: DbKind,
+    #[serde(default)]
+    connection_id: Option<String>,
+    #[serde(default)]
+    own: Option<OwnChoice>,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
+    confirmation_token: String,
+}
+
+#[derive(Clone, serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(crate = "larafim_mcp::schemars")]
-enum DbKind { None }
+struct OwnChoice {
+    version: String,
+    port: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(crate = "larafim_mcp::schemars")]
+enum DbKind { None, Sqlite, Mariadb, MariadbOwn, Postgres, External }
+
+/// Escolha conferida: o texto que o núcleo entende ("external:<id>") e o banco próprio.
+fn db_selection(kind: DbKind, connection_id: Option<&str>, own: Option<&OwnChoice>) -> Result<(String, Option<crate::services::OwnDb>), ToolError> {
+    let invalid = |message: &str| Err(ToolError::new("invalid_input", message));
+    if connection_id.is_some() != (kind == DbKind::External) {
+        return invalid("Informe connection_id só com kind external.");
+    }
+    if own.is_some() != (kind == DbKind::MariadbOwn) {
+        return invalid("Informe own (versão e porta) só com kind mariadb-own.");
+    }
+    // A versão vira nome de pasta.
+    if let Some(own) = own
+        && (own.port < 1024 || !own.version.split_once('.').is_some_and(|(a, b)| [a, b].iter().all(|p| (1..=3).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()))))
+    {
+        return invalid("Versão ou porta inválida (ex.: 11.8 e uma porta de 1024 a 65535).");
+    }
+    let name = match kind {
+        DbKind::None => "none".into(),
+        DbKind::Sqlite => "sqlite".into(),
+        DbKind::Mariadb => "mariadb".into(),
+        DbKind::MariadbOwn => "mariadb-own".into(),
+        DbKind::Postgres => "postgres".into(),
+        DbKind::External => format!("external:{}", connection_id.unwrap_or_default()),
+    };
+    Ok((name, own.map(|o| crate::services::OwnDb { version: o.version.clone(), port: o.port })))
+}
+
+/// O que a prévia amarra: projeto, escolha e o `.env` de antes e de depois.
+fn db_snapshot(app: &AppHandle, path: &std::path::Path, kind: &str, own: Option<&crate::services::OwnDb>) -> ToolResult {
+    use sha2::{Digest, Sha256};
+    let cfg = crate::services::project_config(app, path).map_err(error)?;
+    let before = larafim_core::envfile::read_project(path).unwrap_or_default();
+    let changes = crate::services::changes_for(app, path, &cfg.domain, kind, own).map_err(|m| ToolError::new("invalid_input", m))?;
+    let (after, _) = larafim_core::envfile::apply(&before, &changes);
+    Ok(serde_json::json!({"kind": kind, "own": own, "project": cfg,
+        "before": Sha256::digest(before.as_bytes()).to_vec(), "after": Sha256::digest(after.as_bytes()).to_vec()}))
+}
 
 async fn project_db_preview(app: AppHandle, args: DbChoice) -> ToolResult {
     let path = super::projects::registered_path(&app, &args.project_id)?;
+    let (kind, own) = db_selection(args.kind, args.connection_id.as_deref(), args.own.as_ref())?;
     let guard = crate::project_env::lock(&path).await.map_err(error)?;
-    let cfg = crate::services::project_config(&app, guard.path()).map_err(error)?;
-    match args.kind { DbKind::None => () }
-    if cfg.database.as_deref() == Some("mariadb-own") { return Err(ToolError::new("needs_user", larafim_core::t!("desvincule o MariaDB próprio pela interface"))); }
-    super::confirmations::preview(&app, "project_db_apply", &mail_target(&path),
-        &serde_json::json!({"kind":"none", "project":cfg}),
-        serde_json::json!({"kind":"none", "effects":[larafim_core::t!("Desvincular o banco do projeto")]}))
+    let snapshot = db_snapshot(&app, guard.path(), &kind, own.as_ref())?;
+    // Mesma prévia da interface: a senha já vem mascarada.
+    let effect = output(crate::services::project_db_preview(app.clone(), guard.path().to_path_buf(), kind.clone(), own)
+        .map_err(|m| ToolError::new("invalid_input", m))?)?;
+    let mut effects = vec![if kind == "none" { larafim_core::t!("Desvincular o banco do projeto") } else { larafim_core::t!("Vincular serviço ao projeto") }];
+    if kind != "none" {
+        effects.push(larafim_core::t!("Atualizar o .env e preservar a cópia"));
+    }
+    super::confirmations::preview(&app, "project_db_apply", &mail_target(&path), &snapshot,
+        serde_json::json!({"kind": kind, "effects": effects, "env": effect}))
 }
 
 async fn project_db_apply(app: AppHandle, args: ConfirmDbChoice) -> ToolResult {
     let path = super::projects::registered_path(&app, &args.project_id)?;
+    let (kind, own) = db_selection(args.kind, args.connection_id.as_deref(), args.own.as_ref())?;
     let guard = crate::project_env::lock(&path).await.map_err(error)?;
-    match args.kind { DbKind::None => () }
-    let mut confirmation_error = None;
-    let changed = crate::services::detach_db_if_matches(&app, guard.path(), |cfg| {
-        match super::confirmations::consume(&app, &args.confirmation_token, "project_db_apply", &mail_target(&path), &serde_json::json!({"kind":"none", "project":cfg})) {
-            Ok(()) => true,
-            Err(err) => { confirmation_error = Some(err); false }
-        }
-    }).map_err(|_| ToolError::new("command_failed", larafim_core::t!("Não foi possível desvincular o banco. Confira o estado do projeto.")))?;
-    if let Some(err) = confirmation_error { return Err(err); }
-    if !changed { return Err(ToolError::new("confirmation_stale", larafim_core::t!("A prévia mudou. Gere outra."))); }
-    output(())
+    let snapshot = db_snapshot(&app, guard.path(), &kind, own.as_ref())?;
+    super::confirmations::consume(&app, &args.confirmation_token, "project_db_apply", &mail_target(&path), &snapshot)?;
+    let full = super::full_access(&app);
+    crate::services::project_db_apply_locked(app, &guard, kind.clone(), own).await
+        .map_err(|e| super::command_failed(full, &e, &larafim_core::t!("Não foi possível trocar o banco. Confira o estado do projeto.")))?;
+    Ok(serde_json::json!({"kind": kind}))
+}
+
+async fn db_backup(app: AppHandle, args: ProjectArgs) -> ToolResult {
+    let path = super::projects::registered_path(&app, &args.project_id)?;
+    let detail = detail(&app);
+    let file = crate::services::db_backup(app, path).await.map_err(detail)?;
+    Ok(serde_json::json!({"name": file.file_name().map(|n| n.to_string_lossy()), "file": file}))
+}
+
+#[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct RestoreArgs {
+    project_id: PathBuf,
+    /// Nome do arquivo, como em db_backups.
+    name: String,
+}
+
+#[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct ConfirmRestore {
+    project_id: PathBuf,
+    name: String,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
+    confirmation_token: String,
+}
+
+/// O nome só escolhe um item da lista: nunca vira caminho.
+fn pick_backup(list: &serde_json::Value, name: &str) -> Result<serde_json::Value, ToolError> {
+    list.as_array().into_iter().flatten().find(|item| item["name"] == name).cloned()
+        .ok_or_else(|| ToolError::new("not_found", "Backup não encontrado. Confira db_backups."))
+}
+
+fn backup_item(app: &AppHandle, path: &std::path::Path, name: &str) -> Result<(serde_json::Value, serde_json::Value), ToolError> {
+    let project = crate::services::project_config(app, path).map_err(error)?;
+    let list = output(crate::services::db_backups(app.clone(), path.to_path_buf()).map_err(error)?)?;
+    let item = pick_backup(&list, name)?;
+    let snapshot = serde_json::json!({"backup": item, "database": project.database, "domain": project.domain});
+    Ok((item, snapshot))
+}
+
+async fn db_restore_preview(app: AppHandle, args: RestoreArgs) -> ToolResult {
+    let path = super::projects::registered_path(&app, &args.project_id)?;
+    let (item, snapshot) = backup_item(&app, &path, &args.name)?;
+    super::confirmations::preview(&app, "db_restore", &mail_target(&path), &snapshot,
+        serde_json::json!({"backup": item, "replaces_tables_in_backup": true}))
+}
+
+async fn db_restore(app: AppHandle, args: ConfirmRestore) -> ToolResult {
+    let path = super::projects::registered_path(&app, &args.project_id)?;
+    let (item, snapshot) = backup_item(&app, &path, &args.name)?;
+    super::confirmations::consume(&app, &args.confirmation_token, "db_restore", &mail_target(&path), &snapshot)?;
+    let file = item["file"].as_str().map(PathBuf::from).ok_or_else(|| error(String::new()))?;
+    let detail = detail(&app);
+    crate::services::db_restore(app, path, file).await.map_err(detail)?;
+    Ok(serde_json::json!({"restored": args.name}))
 }
 
 pub(super) fn register(tools: &mut Tools) {
     tools.add("connection_remove_preview", "Prévia da remoção da conexão", "Mostra os projetos que usam a conexão.", true, connection_remove_preview);
     tools.add("connection_remove", "Remover conexão", "Remove conexão sem projetos vinculados após confirmação.", false, connection_remove);
-    tools.add("project_db_preview", "Prévia de desvincular banco", "Mostra os efeitos de desvincular o banco.", true, project_db_preview);
-    tools.add("project_db_apply", "Desvincular banco", "Desvincula o banco após confirmação.", false, project_db_apply);
+    tools.add("project_db_preview", "Prévia da troca de banco", "Mostra o que muda no .env ao vincular o projeto a um banco ou desvincular.", true, project_db_preview);
+    tools.add("project_db_apply", "Trocar banco do projeto", "Vincula o projeto a SQLite, MariaDB, PostgreSQL, MariaDB próprio ou conexão salva, ou desvincula, após confirmar a prévia.", false, project_db_apply);
     tools.add("project_storage_preview", "Prévia do storage", "Mostra os efeitos da configuração S3 sem revelar a credencial.", true, storage_preview);
     tools.add("project_storage_apply", "Configurar storage", "Aplica a prévia confirmada do storage.", false, storage_apply);
     tools.add("project_mail_preview", "Prévia do Mailpit", "Mostra os efeitos de vincular ou desvincular o Mailpit.", true, mail_preview);
     tools.add("project_mail_apply", "Configurar Mailpit no projeto", "Vincula ou desvincula o Mailpit após confirmar a prévia.", false, mail_apply);
+    tools.add_task("db_backup", "Fazer backup do banco", "Liga o banco do projeto se precisar e grava um arquivo .sql na pasta de backups.", |args: &ProjectArgs| mail_target(&args.project_id), db_backup);
+    tools.add("db_restore_preview", "Prévia da restauração", "Mostra qual backup será restaurado no banco do projeto.", true, db_restore_preview);
+    tools.add_task("db_restore", "Restaurar backup", "Restaura um backup do projeto após confirmar a prévia. Substitui as tabelas que estão no arquivo.", |args: &ConfirmRestore| mail_target(&args.project_id), db_restore);
+    tools.add("connection_try", "Testar dados de conexão", "Testa servidor, usuário e senha antes de salvar. Precisa do Acesso completo.", true, connection_try);
     tools.add(
         "connection_test",
         "Testar conexão salva",
@@ -427,7 +605,7 @@ pub(super) fn register(tools: &mut Tools) {
     tools.add(
         "connection_save",
         "Salvar conexão",
-        "Cria ou edita conexões. Senhas, pastas de executáveis e mudanças de destino com senha ficam na interface.",
+        "Cria ou edita conexões. Senha e pasta de executáveis só com o Acesso completo; sem ele, ficam na interface.",
         false,
         connection_save,
     );
@@ -549,20 +727,46 @@ mod tests {
     }
 
     #[test]
-    fn connection_save_rejects_password_client_directory_and_unknown_kinds() {
+    fn connection_save_gates_password_and_client_directory() {
         let input = serde_json::json!({
             "id": null, "name": "local", "kind": "mysql", "host": "localhost",
             "port": 3306, "user": "root"
         });
         assert!(serde_json::from_value::<ConnectionSaveArgs>(input.clone()).is_ok());
-        for (key, value) in [
-            ("password", "example"),
-            ("client_dir", "../bin"),
-            ("kind", "mysql;unexpected"),
-        ] {
-            let mut invalid = input.clone();
-            invalid[key] = serde_json::json!(value);
-            assert!(serde_json::from_value::<ConnectionSaveArgs>(invalid).is_err());
+        assert!(!serde_json::from_value::<ConnectionSaveArgs>(input.clone()).unwrap().needs_full_access());
+        for (key, value) in [("password", "example"), ("client_dir", "../bin")] {
+            let mut gated = input.clone();
+            gated[key] = serde_json::json!(value);
+            assert!(serde_json::from_value::<ConnectionSaveArgs>(gated).unwrap().needs_full_access());
+        }
+        let mut relative = input.clone();
+        relative["client_dir"] = serde_json::json!("../bin");
+        assert_eq!(prepare_connection(serde_json::from_value(relative).unwrap(), &[]).unwrap_err().code, "invalid_input");
+        let mut kind = input.clone();
+        kind["kind"] = serde_json::json!("mysql;unexpected");
+        assert!(serde_json::from_value::<ConnectionSaveArgs>(kind).is_err());
+    }
+
+    #[test]
+    fn db_choice_refuses_hostile_version_port_and_mixed_fields() {
+        let own = |version: &str, port| OwnChoice { version: version.into(), port };
+        assert_eq!(db_selection(DbKind::MariadbOwn, None, Some(&own("11.8", 3310))).unwrap().0, "mariadb-own");
+        assert_eq!(db_selection(DbKind::External, Some("loja"), None).unwrap().0, "external:loja");
+        for evil in ["", "../11", "11.8/..", "11.8;", "CON", "11", "11.8\r\n"] {
+            assert!(db_selection(DbKind::MariadbOwn, None, Some(&own(evil, 3310))).is_err(), "{evil:?}");
+        }
+        assert!(db_selection(DbKind::MariadbOwn, None, Some(&own("11.8", 80))).is_err());
+        assert!(db_selection(DbKind::MariadbOwn, None, None).is_err());
+        assert!(db_selection(DbKind::Sqlite, Some("loja"), None).is_err());
+        assert!(db_selection(DbKind::External, None, None).is_err());
+    }
+
+    #[test]
+    fn backup_name_only_selects_from_the_list() {
+        let list = serde_json::json!([{"name": "loja-1.sql", "file": r"C:\b\loja-1.sql"}]);
+        assert_eq!(pick_backup(&list, "loja-1.sql").unwrap()["file"], r"C:\b\loja-1.sql");
+        for evil in ["", "../loja-1.sql", r"C:\b\loja-1.sql", "LOJA-1.sql.", "loja-1.sql:x"] {
+            assert!(pick_backup(&list, evil).is_err(), "{evil:?}");
         }
     }
 

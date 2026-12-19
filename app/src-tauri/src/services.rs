@@ -526,7 +526,7 @@ fn laravel_connection(project: &Path) -> &'static str {
     }
 }
 
-fn changes_for(app: &AppHandle, project: &Path, domain: &str, kind: &str, own: Option<&OwnDb>) -> Result<Vec<EnvChange>, String> {
+pub(crate) fn changes_for(app: &AppHandle, project: &Path, domain: &str, kind: &str, own: Option<&OwnDb>) -> Result<Vec<EnvChange>, String> {
     if kind == "mariadb-own" {
         let own = own.ok_or_else(|| t!("escolha a versão e a porta do MariaDB próprio"))?;
         return Ok(vec![
@@ -730,30 +730,6 @@ pub(crate) async fn project_db_apply_locked(app: AppHandle, guard: &crate::proje
     }
     tracing::info!(path = %path.display(), kind, "banco do projeto alterado");
     Ok(())
-}
-
-/// Desvincula sob a mesma trava do cadastro usada para comparar a prévia.
-pub(crate) fn detach_db_if_matches(
-    app: &AppHandle, path: &Path, matches: impl FnOnce(&larafim_core::ProjectConfig) -> bool,
-) -> Result<bool, String> {
-    let state = app.state::<AppState>();
-    let mut store = state.projects.lock().unwrap();
-    let index = store.projects.iter().position(|p| same_path(&p.path, path)).ok_or_else(|| t!("importe o projeto antes"))?;
-    if store.projects[index].database.as_deref() == Some("mariadb-own") {
-        return Err(t!("desvincule o MariaDB próprio pela interface"));
-    }
-    if !matches(&store.projects[index]) { return Ok(false); }
-    let previous = store.projects[index].clone();
-    store.projects[index].database = None;
-    store.projects[index].db_version = None;
-    store.projects[index].db_port = None;
-    if let Err(error) = store.save(&state.paths.projects_file()) {
-        store.projects[index] = previous;
-        return Err(error.to_string());
-    }
-    let roots = state.config.lock().unwrap().roots.clone();
-    let _ = app.emit("projects-changed", serde_json::json!({ "projects": store.views(&roots), "ignored": store.ignored }));
-    Ok(true)
 }
 
 /// Usado ao criar um projeto novo: liga ao banco sem diálogo.

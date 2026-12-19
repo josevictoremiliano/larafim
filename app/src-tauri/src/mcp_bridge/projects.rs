@@ -267,6 +267,8 @@ async fn project_update(app: AppHandle, args: UpdateArgs) -> ToolResult {
 #[schemars(crate = "larafim_mcp::schemars")]
 struct RemoveArgs {
     project_id: PathBuf,
+    /// Token da prévia. Só pode faltar com o Acesso completo ligado.
+    #[serde(default)]
     confirmation_token: String,
 }
 

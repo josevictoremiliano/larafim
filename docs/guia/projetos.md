@@ -26,11 +26,11 @@ Ele **nunca cria nem altera** esses arquivos.
 
 ## Configuração de cada projeto
 
-No painel à direita da janela principal. No topo ficam o interruptor **Online** (com o botão de abrir
-no navegador) e as **ações rápidas**; o resto fica em seções que abrem e fecham (**Ambiente**,
-**Domínios extras**, **Serviços** e **Workers**). Fechada, cada seção mostra um resumo (versão do
-PHP, serviços em uso, workers ligados), e o Larafim lembra quais você deixou abertas.
-
+No painel à direita da janela principal. No topo ficam os atalhos **Abrir**, **Terminal**, **Pasta** e
+**Logs** e o interruptor **Online**. O resto fica em seções que abrem e fecham, do uso diário para a
+configuração: **Comandos**, **Workers**, **Serviços**, **Pacotes**, **Docker**, **Ambiente** e
+**Domínios extras** (só aparecem as que servem para o projeto). Fechada, a seção mostra um resumo
+(versão do PHP, serviços em uso, workers ligados), e o Larafim lembra quais você deixou abertas.
 
 - **Domínio:** o endereço `<domínio>.offline`. Só aceita letras minúsculas, números e hífen.
 - **Domínios extras:** apontam para o mesmo projeto. `db`, `mail`, `s3` e seus subdomínios são
@@ -45,9 +45,10 @@ PHP, serviços em uso, workers ligados), e o Larafim lembra quais você deixou a
 A configuração fica em `%LOCALAPPDATA%\Larafim\projects.toml`, **fora do repositório do projeto**:
 nada do Larafim aparece no seu Git.
 
-### Ações rápidas
+### Comandos
 
-Um clique roda o comando no projeto, com o PHP dele, sem abrir o terminal:
+Um clique roda o comando no projeto, com o PHP dele, sem abrir o terminal. As abas separam
+**Laravel**, **Composer** e **Node**:
 
 - **Laravel:** **Migrar** (`migrate`), **Migrar com seed** (`migrate --seed`), **Limpar cache**
   (`cache:clear`) e **Limpar otimizações** (`optimize:clear`). As migrações ligam antes o banco do
@@ -55,9 +56,10 @@ Um clique roda o comando no projeto, com o PHP dele, sem abrir o terminal:
 - **`php artisan`:** campo para qualquer outro comando (`route:list`, `make:model Post -m`…). Enter
   executa. Comandos que ficam rodando (`serve`, `tinker`, `queue:work`, `reverb:start`…) são recusados:
   use o terminal do projeto ou os workers.
-- **Composer:** `composer install` e `composer dump-autoload` (também em projetos PHP sem Laravel).
-- **Node** (projetos Node e projetos PHP/Laravel com `package.json`): um botão para cada script do
-  `package.json` (`build`, `test`, `lint`, `typecheck`, `format` primeiro, depois os outros em ordem
+- **Composer:** **Instalar dependências** (`composer install`) e **Atualizar autoload**
+  (`composer dump-autoload`) (também em projetos PHP sem Laravel).
+- **Node** (projetos Node e projetos PHP/Laravel com `package.json`): uma linha para cada script do
+  `package.json` (os primeiros; **Mostrar mais** abre o resto) (`build`, `test`, `lint`, `typecheck`, `format` primeiro, depois os outros em ordem
   alfabética, até 24), rodado com o gerenciador do projeto (`npm run`, `pnpm run`, `yarn run`,
   `bun run`, pelo lockfile) e o Node do projeto. Scripts que não terminam sozinhos (`dev`, `start`,
   `serve`, `preview`, os de `watch`) ficam de fora: são do servidor do Node. Ganchos do gerenciador

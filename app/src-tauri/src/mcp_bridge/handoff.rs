@@ -13,6 +13,7 @@ use super::{ToolError, ToolResult, Tools, projects::registered_path};
 enum Destination {
     Projects,
     NewLaravel,
+    NewNode,
     Services,
     General,
     ProjectFolders,
@@ -42,6 +43,7 @@ async fn show(app: AppHandle, args: Handoff) -> ToolResult {
     match args.destination {
         Destination::Projects => crate::show_main_window(&app),
         Destination::NewLaravel => crate::show_main_window_new_laravel(&app),
+        Destination::NewNode => crate::show_main_window_new_node(&app),
         Destination::Services => settings("services"),
         Destination::General => settings("general"),
         Destination::ProjectFolders => settings("folders"),
