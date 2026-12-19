@@ -12,6 +12,7 @@ ao mesmo tempo, sem baixar nem configurar nada à mão.
 [![CI](https://github.com/josevictoremiliano/larafim/actions/workflows/ci.yml/badge.svg)](https://github.com/josevictoremiliano/larafim/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/larafim/)
 
 [Baixar](https://github.com/josevictoremiliano/larafim/releases/latest) ·
 [Documentação](docs/README.md) ·
