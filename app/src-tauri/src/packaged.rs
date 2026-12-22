@@ -2,15 +2,29 @@
 //!
 //! No pacote, o executável fica numa pasta com a versão no nome
 //! (`C:\Program Files\WindowsApps\jotav.larafim_0.1.2.0_...`), que muda a cada
-//! atualização. Para iniciar com o Windows e para o ajudante elevado do
-//! `hosts`, usamos o alias `larafim.exe` declarado no manifesto, que fica
-//! sempre no mesmo lugar. Atualizações vêm da Store, não do GitHub.
+//! atualização. Para iniciar com o Windows, usamos o alias `larafim.exe`
+//! declarado no manifesto, que fica sempre no mesmo lugar. Atualizações vêm da Store, não do GitHub.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// Nome do alias em `packaging/msix/AppxManifest.xml` (AppExecutionAlias).
 const ALIAS: &str = "larafim.exe";
+
+/// Sufixo fixo dos domínios na versão da Store.
+const STORE_TLD: &str = "localhost";
+
+/// Sufixo obrigatório dos domínios, se houver.
+///
+/// A Store não aprova a capacidade `allowElevation`, então o pacote não pode
+/// gravar o arquivo `hosts`. Lá os projetos ficam em `<projeto>.localhost`,
+/// que os navegadores e o curl resolvem sozinhos para este PC.
+/// `LARAFIM_LOCALHOST=1` liga o mesmo modo fora do pacote, para testar.
+pub fn fixed_tld() -> Option<&'static str> {
+    static FIXED: OnceLock<bool> = OnceLock::new();
+    let fixed = *FIXED.get_or_init(|| is_packaged() || std::env::var_os("LARAFIM_LOCALHOST").is_some_and(|v| v == "1"));
+    fixed.then_some(STORE_TLD)
+}
 
 /// O app está rodando como pacote MSIX.
 pub fn is_packaged() -> bool {

@@ -97,6 +97,11 @@ pub(crate) fn patch_config(app: AppHandle, state: State<'_, AppState>, patch: Co
 
 fn normalize_config(config: &mut AppConfig) -> CmdResult<()> {
     config.tld = config.tld.trim().trim_start_matches('.').to_lowercase();
+    if let Some(tld) = crate::packaged::fixed_tld()
+        && config.tld != tld
+    {
+        return Err(t!("na versão da Microsoft Store os domínios são sempre .{tld}", tld = tld));
+    }
     config.roots.dedup();
     if let Some(lang) = config.language.as_deref()
         && !larafim_core::i18n::is_supported(lang)
@@ -145,6 +150,8 @@ pub struct AppInfo {
     version: &'static str,
     data_dir: String,
     logs_dir: String,
+    /// Sufixo dos domínios fixo (versão da Store): não dá para trocar nem usa o `hosts`.
+    fixed_tld: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -153,6 +160,7 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         data_dir: state.paths.root().display().to_string(),
         logs_dir: state.paths.logs_dir().display().to_string(),
+        fixed_tld: crate::packaged::fixed_tld(),
     }
 }
 

@@ -77,7 +77,7 @@ fn config_effect(before: &AppConfig, after: &AppConfig) -> Value {
         "before": public_config(before),
         "after": public_config(after),
         "local_domains_change": before.tld != after.tld,
-        "hosts_may_require_uac": before.tld != after.tld,
+        "hosts_may_require_uac": before.tld != after.tld && crate::packaged::fixed_tld().is_none(),
         "windows_autostart_changes": before.start_with_windows != after.start_with_windows
     })
 }
@@ -158,6 +158,10 @@ async fn hosts_status(app: AppHandle, _: NoArgs) -> ToolResult {
 }
 
 async fn hosts_sync_request(app: AppHandle, _: NoArgs) -> ToolResult {
+    // Versão da Store: os domínios .localhost não dependem do arquivo hosts.
+    if crate::packaged::fixed_tld().is_some() {
+        return Ok(json!({ "status": "not_needed" }));
+    }
     crate::show_main_window(&app);
     Ok(json!({ "status": "needs_user", "action": "fix_hosts", "section": "projects" }))
 }

@@ -48,8 +48,8 @@
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
-        <!-- Caminho fixo para abrir o Larafim de fora (iniciar com o Windows,
-             ajudante elevado do hosts): src-tauri/src/packaged.rs. -->
+        <!-- Caminho fixo para abrir o Larafim de fora (iniciar com o Windows):
+             src-tauri/src/packaged.rs. -->
         <uap5:Extension Category="windows.appExecutionAlias" Executable="larafim-app.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias>
             <uap5:ExecutionAlias Alias="larafim.exe" />
@@ -80,7 +80,7 @@
     <rescap:Capability Name="runFullTrust" />
     <!-- Exigida pelas duas linhas desktop6 acima. -->
     <rescap:Capability Name="unvirtualizedResources" />
-    <!-- Gravar o bloco do Larafim no arquivo hosts (UAC). -->
-    <rescap:Capability Name="allowElevation" />
+    <!-- Sem allowElevation (a Store recusa): no pacote os projetos usam
+         .localhost, que não precisa do arquivo hosts. -->
   </Capabilities>
 </Package>

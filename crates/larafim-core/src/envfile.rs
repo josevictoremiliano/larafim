@@ -61,6 +61,54 @@ pub(crate) fn get_raw<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().rev().find(|l| key_of(l) == Some(key)).and_then(|l| l.split_once('=')).map(|(_, v)| v)
 }
 
+/// Troca `from` por `to` onde `from` é um host completo (ou o fim de um
+/// subdomínio dele): `minha-loja.offline` e `loja.offline.com` não são
+/// `loja.offline`.
+fn replace_host(value: &str, from: &str, to: &str) -> String {
+    let is_host = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+    let lower = value.to_ascii_lowercase(); // mesmo tamanho em bytes
+    let bytes = lower.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, _) in lower.match_indices(from) {
+        let end = start + from.len();
+        let before_ok = start == 0 || !is_host(bytes[start - 1]);
+        let after_ok = match bytes.get(end) {
+            None => true,
+            Some(b'.') => !bytes.get(end + 1).is_some_and(|&c| is_host(c)),
+            Some(&c) => !is_host(c),
+        };
+        if before_ok && after_ok {
+            out.push_str(&value[copied..start]);
+            out.push_str(to);
+            copied = end;
+        }
+    }
+    out.push_str(&value[copied..]);
+    out
+}
+
+/// Mudanças para trocar hosts antigos por novos nos valores do `.env`
+/// (`APP_URL`, `VITE_REVERB_HOST`, callbacks…). Aspas, referências e o resto
+/// de cada valor ficam como estão.
+pub fn host_changes(text: &str, renames: &[(String, String)]) -> Vec<EnvChange> {
+    let mut seen = std::collections::BTreeSet::new();
+    text.lines()
+        .filter_map(key_of)
+        .filter(|k| seen.insert(*k))
+        .filter_map(|key| {
+            let raw = get_raw(text, key)?;
+            let new = renames
+                .iter()
+                .filter(|(from, _)| !from.is_empty())
+                .fold(raw.to_string(), |v, (from, to)| replace_host(&v, from, to));
+            (new != raw).then(|| EnvChange::restore(key, Some(new)))
+        })
+        // Valor de várias linhas ou malformado: não mexe.
+        .filter(|c| validate(std::slice::from_ref(c)).is_ok())
+        .collect()
+}
+
 /// Uma atribuição restaurada deve terminar na própria linha, inclusive com aspas.
 fn safe_raw_value(value: &str) -> bool {
     if !crate::safety::is_env_value(&value.replace('\t', " ")) {
@@ -357,6 +405,23 @@ mod tests {
         assert_eq!(diff[0].before.as_deref(), Some("6009"));
         let (out, _) = apply(env, &[EnvChange::unset("REVERB_PORT")]);
         assert_eq!(get(&out, "REVERB_PORT"), None, "{out}");
+    }
+
+    #[test]
+    fn host_changes_only_touch_known_hosts() {
+        let env = "APP_NAME=loja.offline-x\nAPP_URL=\"http://Loja.offline:8080\" # local\nSESSION_DOMAIN=.loja.offline\n\
+                   ASSET_URL=${APP_URL}\nOUTRA=http://minha-loja.offline\nFORA=https://loja.offline.com\n\
+                   API=http://api.offline/x,http://loja.offline\n#OLD=http://loja.offline\nMODO=offline\n";
+        let renames = [("loja", "loja"), ("api", "api")].map(|(a, b)| (format!("{a}.offline"), format!("{b}.localhost")));
+        let changes = host_changes(env, &renames);
+        let keys: Vec<_> = changes.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["APP_URL", "SESSION_DOMAIN", "API"]);
+        let (out, diff) = apply(env, &changes);
+        assert!(out.contains("APP_URL=\"http://loja.localhost:8080\" # local\nSESSION_DOMAIN=.loja.localhost\n"), "{out}");
+        assert!(out.contains("API=http://api.localhost/x,http://loja.localhost\n#OLD=http://loja.offline\nMODO=offline\n"), "{out}");
+        assert_eq!(diff.len(), 3);
+        assert!(host_changes(&out, &renames).is_empty(), "aplicar de novo não muda nada");
+        assert!(host_changes("A=\"loja.offline\n", &renames).is_empty(), "valor malformado fica como está");
     }
 
     // ---------- Injeção ----------

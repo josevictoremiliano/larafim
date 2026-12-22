@@ -1,10 +1,12 @@
 //! Comandos de projetos: listar, importar, editar, remover e ignorar.
-//! Tudo fica em `projects.toml`; nada é escrito nas pastas dos projetos.
+//! Tudo fica em `projects.toml`. Nas pastas dos projetos, só o `.env` muda, e só
+//! quando a pessoa confirma a troca de endereços antigos.
 
 use larafim_core::t;
 use std::path::PathBuf;
 
 use larafim_core::projects::{detect_any, docroot_options};
+use larafim_core::envfile;
 use larafim_core::{ProjectConfig, ProjectsFile, ProjectsOverview};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -69,6 +71,60 @@ pub fn set_project_aliases(
     let data = change(&app, &state, |store, _| store.set_aliases(&path, &aliases, &tld))?;
     crate::server::after_change(&app, true);
     Ok(data)
+}
+
+/// Endereços de antes da troca de sufixo → os de agora, de todos os projetos
+/// (um projeto pode chamar outro) e dos serviços. Vazio se nunca trocou.
+fn host_renames(state: &AppState) -> CmdResult<Vec<(String, String)>> {
+    let (old, new) = {
+        let c = state.config.lock().map_err(|e| e.to_string())?;
+        match &c.previous_tld {
+            Some(old) if !old.is_empty() && *old != c.tld => (old.clone(), c.tld.clone()),
+            _ => return Ok(Vec::new()),
+        }
+    };
+    let store = state.projects.lock().map_err(|e| e.to_string())?;
+    let suffix = format!(".{old}");
+    Ok(store
+        .projects
+        .iter()
+        .flat_map(|p| std::iter::once(format!("{}{suffix}", p.domain)).chain(p.alias_hosts(&old)))
+        .chain(["db", "mail", "s3"].map(|s| format!("{s}{suffix}")))
+        .filter_map(|from| from.strip_suffix(&suffix).map(|name| format!("{name}.{new}")).map(|to| (from, to)))
+        .collect())
+}
+
+fn old_host_changes(state: &AppState, path: &std::path::Path) -> CmdResult<Vec<envfile::EnvChange>> {
+    let renames = host_renames(state)?;
+    let imported = state.projects.lock().map_err(|e| e.to_string())?.find(path).is_some();
+    if renames.is_empty() || !imported || !envfile::env_path(path).is_file() {
+        return Ok(Vec::new());
+    }
+    let text = envfile::read_project(path).map_err(|e| e.to_string())?;
+    Ok(envfile::host_changes(&text, &renames))
+}
+
+/// Linhas do `.env` do projeto que ainda usam o endereço antigo. Só lê.
+#[tauri::command]
+pub async fn project_old_hosts_preview(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Vec<envfile::DiffLine>> {
+    let changes = old_host_changes(&state, &path)?;
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    envfile::preview(&path, &changes).map_err(|e| e.to_string())
+}
+
+/// Troca os endereços antigos no `.env` (com cópia), depois da confirmação.
+#[tauri::command]
+pub async fn project_old_hosts_apply(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> CmdResult<()> {
+    let guard = crate::project_env::lock(&path).await?;
+    let changes = old_host_changes(&state, guard.path())?;
+    if !changes.is_empty() {
+        envfile::write(guard.path(), &changes).map_err(|e| e.to_string())?;
+        crate::tools::env_changed(&app, guard.path());
+        tracing::info!(path = %path.display(), "endereços antigos trocados no .env");
+    }
+    Ok(())
 }
 
 #[tauri::command]

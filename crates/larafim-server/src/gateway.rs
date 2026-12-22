@@ -1,10 +1,10 @@
-//! Gateway HTTP do Larafim: escuta em 127.0.0.1, olha o domínio pedido
+//! Gateway HTTP do Larafim: escuta em 127.0.0.1 e ::1, olha o domínio pedido
 //! (`loja.offline`) e entrega o projeto certo — arquivos estáticos direto do
 //! disco e PHP pelo pool da versão do projeto.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -93,41 +93,56 @@ impl Gateway {
         tls: Option<tokio_rustls::TlsAcceptor>,
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        // `*.localhost` também resolve para ::1, e o navegador pode tentar ele
+        // primeiro. Sem IPv6 no PC, segue só com o IPv4.
+        let listener_v6 = match TcpListener::bind((Ipv6Addr::LOCALHOST, listener.local_addr()?.port())).await {
+            Ok(l) => Some(l),
+            Err(e) => {
+                tracing::warn!(port, "gateway sem IPv6 (::1): {e}");
+                None
+            }
+        };
         let (stop, mut stopped) = watch::channel(false);
         let ctx = Arc::new(Ctx { routes, pools, port, https: tls.is_some() });
         tracing::info!(port, https = tls.is_some(), "gateway escutando");
 
         tokio::spawn(async move {
             loop {
-                tokio::select! {
-                    accepted = listener.accept() => {
-                        let Ok((stream, remote)) = accepted else { continue };
-                        let ctx = ctx.clone();
-                        let tls = tls.clone();
-                        tokio::spawn(async move {
-                            let service = service_fn(move |req| handle(req, ctx.clone(), remote));
-                            let mut builder = http1::Builder::new();
-                            match tls {
-                                Some(acceptor) => {
-                                    let Ok(stream) = acceptor.accept(stream).await else { return };
-                                    let _ = builder
-                                        .keep_alive(true)
-                                        .serve_connection(TokioIo::new(stream), service)
-                                        .with_upgrades()
-                                        .await;
-                                }
-                                None => {
-                                    let _ = builder
-                                        .keep_alive(true)
-                                        .serve_connection(TokioIo::new(stream), service)
-                                        .with_upgrades() // WebSocket (HMR do Vite/Next)
-                                        .await;
-                                }
-                            }
-                        });
+                let accept_v6 = async {
+                    match &listener_v6 {
+                        Some(l) => l.accept().await,
+                        None => std::future::pending().await,
                     }
+                };
+                let accepted = tokio::select! {
+                    a = listener.accept() => a,
+                    a = accept_v6 => a,
                     _ = stopped.changed() => break,
-                }
+                };
+                let Ok((stream, remote)) = accepted else { continue };
+                let ctx = ctx.clone();
+                let tls = tls.clone();
+                tokio::spawn(async move {
+                    let service = service_fn(move |req| handle(req, ctx.clone(), remote));
+                    let mut builder = http1::Builder::new();
+                    match tls {
+                        Some(acceptor) => {
+                            let Ok(stream) = acceptor.accept(stream).await else { return };
+                            let _ = builder
+                                .keep_alive(true)
+                                .serve_connection(TokioIo::new(stream), service)
+                                .with_upgrades()
+                                .await;
+                        }
+                        None => {
+                            let _ = builder
+                                .keep_alive(true)
+                                .serve_connection(TokioIo::new(stream), service)
+                                .with_upgrades() // WebSocket (HMR do Vite/Next)
+                                .await;
+                        }
+                    }
+                });
             }
             tracing::info!("gateway parado");
         });
@@ -289,7 +304,7 @@ async fn run_php(
         ("DOCUMENT_URI".into(), script_name),
         ("DOCUMENT_ROOT".into(), site.docroot.display().to_string()),
         ("SERVER_NAME".into(), host.to_string()),
-        ("SERVER_ADDR".into(), "127.0.0.1".into()),
+        ("SERVER_ADDR".into(), if remote.is_ipv6() { "::1" } else { "127.0.0.1" }.into()),
         ("SERVER_PORT".into(), ctx.port.to_string()),
         ("REMOTE_ADDR".into(), remote.ip().to_string()),
         ("REMOTE_PORT".into(), remote.port().to_string()),

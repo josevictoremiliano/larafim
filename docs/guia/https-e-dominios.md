@@ -13,6 +13,21 @@ Dica: como `.offline` não é um domínio conhecido, digitar só `loja.offline` 
 virar uma busca. Use o endereço completo (`http://loja.offline`) na primeira vez; o Larafim sempre
 abre o endereço completo.
 
+## Versão da Microsoft Store: `.localhost`
+
+Na versão da Store os projetos abrem em `http://<domínio>.localhost`, e o sufixo é fixo. Edge, Chrome e
+Firefox já sabem que `*.localhost` é este PC, então o Larafim não mexe no arquivo `hosts` nem pede
+administrador.
+
+- **curl** e a extensão curl do PHP (usada pelo `Http::` do Laravel) também acham esses endereços.
+- **Node** e funções do PHP como `file_get_contents` e `fsockopen` **não** acham. Se um projeto precisa
+  chamar outro por elas, conecte em `127.0.0.1` e envie o cabeçalho `Host: <domínio>.localhost`.
+- Se você usava `.offline`, o painel do projeto avisa quando o `.env` ainda tem o endereço antigo e
+  oferece a troca, com cópia do arquivo. Endereços cadastrados fora do projeto (callback de OAuth, por
+  exemplo) precisam ser trocados à mão, e o certificado HTTPS precisa ser confiado de novo.
+
+O resto desta página sobre o arquivo `hosts` vale só para o instalador normal.
+
 ## O arquivo `hosts`
 
 Para o Windows saber que `loja.offline` é este PC, o Larafim mantém um bloco no arquivo
@@ -68,4 +83,5 @@ O PHP recebe `HTTPS=on` e o Node recebe `X-Forwarded-Proto: https`, então o Lar
 | Storage S3 (API) | 9000 |
 
 Se a porta 80 estiver ocupada (Laragon, IIS, Apache), o Larafim mostra **quem** ocupa e permite usar
-outra porta (os endereços passam a ter `:porta`). Tudo escuta só em `127.0.0.1`.
+outra porta (os endereços passam a ter `:porta`). Tudo escuta só neste PC (`127.0.0.1`; o gateway
+também em `::1`).

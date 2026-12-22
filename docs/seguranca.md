@@ -60,6 +60,7 @@ Código: [`download.rs`](../crates/larafim-runtimes/src/download.rs),
 
 Código: [`hosts.rs`](../crates/larafim-server/src/hosts.rs).
 
+- A versão da Microsoft Store não usa este arquivo nem pede elevação (`packaged::fixed_tld`).
 - O Larafim só escreve entre `# BEGIN LARAFIM` e `# END LARAFIM`.
 - Cada domínio é validado (`valid_host`): só letras minúsculas, números, `-` e `.`, sem `..`, sem hífen
   no começo dos rótulos e sem quebra de linha. Um nome de pasta como `loja\r\n0.0.0.0 banco.com` não

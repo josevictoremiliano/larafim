@@ -8,7 +8,7 @@ O instalador não tem assinatura de código. Confira o download
 ### O projeto não abre no navegador ("não foi possível encontrar o endereço")
 
 - Confirme que o projeto está **Online**.
-- O domínio precisa estar no arquivo `hosts`: se você recusou o pedido de administrador (UAC), ligue o
+- No instalador normal, o domínio precisa estar no arquivo `hosts`: se você recusou o pedido de administrador (UAC), ligue o
   projeto de novo para o Larafim pedir outra vez.
 - Use o endereço completo com `http://` (ou `https://`): digitar só `loja.offline` pode virar busca.
 - VPNs e alguns antivírus com "proteção de navegação" ignoram o arquivo `hosts`. Teste com eles

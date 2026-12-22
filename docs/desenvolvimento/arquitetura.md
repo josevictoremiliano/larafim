@@ -90,7 +90,8 @@ na hora pela CA local.
 
 O Larafim roda **sem administrador**. A única exceção é gravar o arquivo `hosts`: o próprio
 executável é aberto elevado (UAC) com um argumento especial, lê a lista pedida, **revalida tudo** e
-grava só o bloco do Larafim. Veja [Segurança](../seguranca.md#arquivo-hosts).
+grava só o bloco do Larafim. Veja [Segurança](../seguranca.md#arquivo-hosts). A versão da
+Microsoft Store nunca eleva: usa `.localhost`, que não depende do `hosts`.
 
 ## Interface
 

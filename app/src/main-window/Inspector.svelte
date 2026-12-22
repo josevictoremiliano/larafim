@@ -14,6 +14,7 @@
   import QuickActions from "./QuickActions.svelte";
   import { toolsApi } from "../lib/tools";
   import { s3 } from "../lib/s3";
+  import type { DiffLine } from "../lib/services";
   import { redis } from "../lib/redis";
   import InstallProgress from "../lib/InstallProgress.svelte";
   import DevPanel from "./DevPanel.svelte";
@@ -68,6 +69,38 @@
       mailKey++;
     }
   }
+
+  // Depois da troca de sufixo (versão da Store): linhas do .env com o endereço antigo.
+  let oldHosts = $state<DiffLine[]>([]);
+  async function loadOldHosts(path: string) {
+    const diff = await projectsApi.oldHostsPreview(path).catch(() => []);
+    if (project?.path === path) oldHosts = diff;
+  }
+  $effect(() => {
+    void tick;
+    void app.config?.tld;
+    oldHosts = [];
+    if (project?.status === "imported") loadOldHosts(project.path);
+  });
+
+  async function updateOldHosts() {
+    if (!project) return;
+    const path = project.path;
+    try {
+      const diff = await projectsApi.oldHostsPreview(path);
+      const lines = diff.map((d) => `${d.key}: ${d.before ?? "—"} → ${d.after ?? "—"}`).join("\n");
+      const ok = await confirm(
+        t("Mudanças no .env (com cópia em .env.larafim.bak):") + "\n" + lines,
+        t("Endereço antigo no .env"),
+        t("Aplicar"),
+      );
+      if (ok) await projectsApi.oldHostsApply(path);
+    } catch (e) {
+      error = String(e);
+    }
+    loadOldHosts(path);
+  }
+
   let mailKey = $state(0);
   let storageKey = $state(0);
   let redisKey = $state(0);
@@ -379,6 +412,14 @@
       <div class="notice err" role="alert">
         <Glyph name="info" size={14} />
         <span>{capitalize(error)}</span>
+      </div>
+    {/if}
+
+    {#if oldHosts.length}
+      <div class="notice warn">
+        <Glyph name="info" size={14} />
+        <span>{t("O .env ainda usa o endereço antigo. Agora este projeto abre em {host}.", { host: `${project.domain}.${app.config.tld}` })}</span>
+        <button class="btn" onclick={updateOldHosts}>{t("Atualizar…")}</button>
       </div>
     {/if}
 

@@ -68,6 +68,16 @@ pub fn run() {
     if config.debug_log {
         larafim_core::logging::set_debug(true);
     }
+    // Versão da Store: sempre `.localhost`. A pasta de dados é a mesma do
+    // instalador normal, então a configuração pode chegar com outro sufixo.
+    if let Some(tld) = packaged::fixed_tld()
+        && config.force_tld(tld)
+    {
+        tracing::info!(tld, previous = config.previous_tld, "domínio trocado (versão da Microsoft Store)");
+        if let Err(e) = config.save(&paths.config_file()) {
+            tracing::warn!("domínio não gravado: {e}");
+        }
+    }
     // Idioma: o da configuração, ou o escolhido no instalador, ou o do Windows.
     let (language, decided_now) = language::resolve(config.language.as_deref());
     larafim_core::i18n::set_language(&language);
@@ -150,6 +160,8 @@ pub fn run() {
             server::server_status,
             server::stop_all_projects,
             server::fix_hosts,
+            projects::project_old_hosts_preview,
+            projects::project_old_hosts_apply,
             server::open_url,
             server::dev_info,
             services::services_overview,

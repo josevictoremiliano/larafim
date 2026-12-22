@@ -213,6 +213,11 @@ fn wanted_hosts(app: &AppHandle) -> BTreeSet<String> {
 
 /// Atualiza o hosts se precisar (pede UAC). Sem mudança, não pede nada.
 pub async fn ensure_hosts(app: &AppHandle) -> Result<(), ServerError> {
+    // Versão da Store (`.localhost`): não usa o hosts, nem para tirar um bloco
+    // antigo — isso pediria a elevação que o pacote não tem.
+    if crate::packaged::fixed_tld().is_some() {
+        return Ok(());
+    }
     // Só para desenvolvimento/testes automáticos: não mexe no hosts.
     if std::env::var_os("LARAFIM_SKIP_HOSTS").is_some() {
         tracing::warn!("LARAFIM_SKIP_HOSTS definido: arquivo hosts não foi verificado");
@@ -643,7 +648,7 @@ pub fn start(app: &AppHandle) {
         }
 
         let any_online = app.state::<AppState>().projects.lock().unwrap().projects.iter().any(|p| p.online);
-        if any_online && !hosts::is_up_to_date(&wanted_hosts(&app)) {
+        if any_online && crate::packaged::fixed_tld().is_none() && !hosts::is_up_to_date(&wanted_hosts(&app)) {
             app.state::<ServerState>().hosts_outdated.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let Err(e) = refresh(&app).await {

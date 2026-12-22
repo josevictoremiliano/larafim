@@ -1248,5 +1248,10 @@
   "Parar serviços do Docker": "Stop Docker services",
   "Para os serviços do Compose do projeto, sem remover contêineres nem volumes.": "Stops the project's Compose services, without removing containers or volumes.",
   "Serviço web": "Web service",
-  "Tudo roda no Docker: o Larafim não liga o PHP, o servidor do Node nem os workers, e o domínio vai para a porta do serviço web.": "Everything runs in Docker: Larafim does not start PHP, the Node server or the workers, and the domain goes to the web service's port."
+  "Tudo roda no Docker: o Larafim não liga o PHP, o servidor do Node nem os workers, e o domínio vai para a porta do serviço web.": "Everything runs in Docker: Larafim does not start PHP, the Node server or the workers, and the domain goes to the web service's port.",
+  "na versão da Microsoft Store os domínios são sempre .{tld}": "in the Microsoft Store version, domains are always .{tld}",
+  "Na versão da Microsoft Store o sufixo é fixo": "In the Microsoft Store version the suffix is fixed",
+  "O .env ainda usa o endereço antigo. Agora este projeto abre em {host}.": "The .env still uses the old address. This project now opens at {host}.",
+  "Endereço antigo no .env": "Old address in .env",
+  "Atualizar…": "Update…"
 }

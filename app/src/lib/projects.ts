@@ -1,6 +1,7 @@
 // Projetos: cadastro (importar, editar, remover, ignorar) e dados de exemplo.
 import { invoke } from "@tauri-apps/api/core";
 import { inTauri, mockConfig, mockEmit, type ProjectKind } from "./api";
+import type { DiffLine } from "./services";
 
 export type ProjectStatus = "new" | "imported" | "missing";
 
@@ -245,6 +246,8 @@ const mock = {
       mockProjects = mockProjects.filter((x) => x.path !== path);
       mockIgnored.push(path);
     }),
+  oldHostsPreview: async (_path: string): Promise<DiffLine[]> => [],
+  oldHostsApply: async (_path: string) => {},
   unignore: async (path: string) =>
     mockChange(() => {
       mockIgnored = mockIgnored.filter((x) => x !== path);
@@ -300,6 +303,9 @@ export const projectsApi = inTauri
       remove: (path: string) => invoke<ProjectsOverview>("remove_project", { path }),
       ignore: (path: string) => invoke<ProjectsOverview>("ignore_project", { path }),
       unignore: (path: string) => invoke<ProjectsOverview>("unignore_project", { path }),
+      /** Linhas do `.env` com o endereço de antes da troca de sufixo. */
+      oldHostsPreview: (path: string) => invoke<DiffLine[]>("project_old_hosts_preview", { path }),
+      oldHostsApply: (path: string) => invoke<void>("project_old_hosts_apply", { path }),
       inspectFolder: (path: string) => invoke<FolderProposal>("inspect_folder", { path }),
       docroots: (path: string) => invoke<string[]>("project_docroots", { path }),
       workspace: (path: string) => invoke<Workspace | null>("project_workspace", { path }),

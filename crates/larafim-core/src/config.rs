@@ -24,6 +24,10 @@ pub struct AppConfig {
     pub language: Option<String>,
     /// Sufixo dos domínios locais, sem ponto. Ex.: `offline` → `loja.offline`.
     pub tld: String,
+    /// Sufixo usado antes de a versão da Microsoft Store passar para
+    /// `.localhost`: serve para achar endereços antigos no `.env` dos projetos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_tld: Option<String>,
     pub http_port: u16,
     /// HTTPS local ligado (gateway também em `https_port`, certificado da CA do Larafim).
     pub https: bool,
@@ -136,6 +140,7 @@ impl Default for AppConfig {
             theme: Theme::System,
             language: None,
             tld: "offline".into(),
+            previous_tld: None,
             http_port: 80,
             https: false,
             https_port: 443,
@@ -201,6 +206,15 @@ impl AppConfig {
         Ok(())
     }
 
+    /// Troca o sufixo guardando o anterior. Devolve se mudou alguma coisa.
+    pub fn force_tld(&mut self, tld: &str) -> bool {
+        if self.tld == tld {
+            return false;
+        }
+        self.previous_tld = Some(std::mem::replace(&mut self.tld, tld.to_string()));
+        true
+    }
+
     /// URL completa de um projeto, com a porta quando não for a 80.
     pub fn project_url(&self, name: &str) -> String {
         if self.http_port == 80 {
@@ -223,6 +237,19 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_tld_keeps_the_previous_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut cfg = AppConfig { tld: "teste".into(), ..AppConfig::default() };
+        assert!(cfg.force_tld("localhost"));
+        assert!(!cfg.force_tld("localhost"), "a segunda vez não perde o anterior");
+        cfg.save(&path).unwrap();
+        let cfg = AppConfig::load(&path).unwrap();
+        assert_eq!((cfg.tld.as_str(), cfg.previous_tld.as_deref()), ("localhost", Some("teste")));
+        assert_eq!(cfg.project_url("loja"), "http://loja.localhost");
+    }
 
     #[test]
     fn missing_file_gives_defaults() {
