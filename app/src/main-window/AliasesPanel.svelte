@@ -182,7 +182,7 @@
       <p class="caption">{t("Será salvo como {host}", { host: `${preview}.${tld}` })}</p>
     {/if}
     <div class="editor-actions">
-      <span class="caption grow">{t("O Windows pode pedir permissão para atualizar o arquivo hosts.")}</span>
+      <span class="caption grow">{app.info?.fixed_tld ? "" : t("O Windows pode pedir permissão para atualizar o arquivo hosts.")}</span>
       <button class="btn" disabled={busy} onclick={() => (adding = false)}>{t("Cancelar")}</button>
       <button class="btn accent" disabled={busy || !preview || !!draftProblem} onclick={add}>
         {busy ? t("Salvando…") : t("Adicionar")}

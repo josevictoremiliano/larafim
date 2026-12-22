@@ -70,6 +70,24 @@ pub async fn forward(mut req: Request<Incoming>, port: u16, original_host: &str,
 
 #[cfg(test)]
 mod tests {
+    /// `*.localhost` resolve também para ::1: o gateway atende nos dois.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn gateway_answers_on_ipv4_and_ipv6() {
+        if tokio::net::TcpListener::bind("[::1]:0").await.is_err() {
+            return; // PC sem IPv6
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let gw = Gateway::start(port, Arc::new(RwLock::new(Routes::default())), Pools::new(PoolSettings::default())).await.unwrap();
+        for ip in ["127.0.0.1", "::1"] {
+            let mut s = tokio::net::TcpStream::connect((ip, port)).await.unwrap();
+            s.write_all(b"GET / HTTP/1.1\r\nHost: x.localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            assert!(out.starts_with("HTTP/1.1 404"), "{ip}: {out}");
+        }
+        gw.stop();
+    }
+
     use std::sync::{Arc, Mutex, RwLock};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

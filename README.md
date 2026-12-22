@@ -66,7 +66,8 @@ Requisitos: Windows 10 ou 11 (x64) com o WebView2, que já vem no Windows 11.
 3. Importe os projetos encontrados e ligue um deles: ele abre em `http://<nome>.offline`.
 
 O primeiro projeto ligado pede permissão de administrador (UAC) uma única vez, para registrar os
-domínios no arquivo `hosts`. O guia completo está em [Primeiros passos](docs/guia/primeiros-passos.md).
+domínios no arquivo `hosts`. A versão da Microsoft Store não pede: nela os endereços terminam em
+`.localhost`. O guia completo está em [Primeiros passos](docs/guia/primeiros-passos.md).
 
 ## Documentação
 

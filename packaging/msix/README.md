@@ -24,7 +24,7 @@ você confia no certificado uma vez (PowerShell como administrador) e instala, c
 mostra no fim. O que conferir:
 
 - `php -v` num terminal novo, com os atalhos no PATH (Configurações › Terminal);
-- um endereço `.offline` (pede UAC para o arquivo `hosts`);
+- um projeto em `http://<projeto>.localhost`, sem nenhum pedido de administrador (UAC);
 - "Iniciar com o Windows" (reinicie e veja o ícone na bandeja);
 - Configurações › Sobre mostra "Atualizado pela Microsoft Store".
 
@@ -35,11 +35,18 @@ ficam, como no instalador NSIS.
 
 | | Instalador NSIS | MSIX |
 |---|---|---|
-| Iniciar com o Windows / UAC do `hosts` | caminho do `larafim-app.exe` | alias `larafim.exe` (caminho fixo entre versões) |
+| Domínio dos projetos | `.offline` (dá para trocar), no arquivo `hosts` com UAC | sempre `.localhost`, sem `hosts` e sem UAC |
+| Iniciar com o Windows | caminho do `larafim-app.exe` | alias `larafim.exe` (caminho fixo entre versões) |
 | Verificar versão nova no GitHub | sim | não (a Store atualiza) |
 | Idioma inicial | escolhido no instalador | idioma do Windows |
 
-Detecção em `app/src-tauri/src/packaged.rs`.
+Detecção em `app/src-tauri/src/packaged.rs`. Para testar o modo `.localhost` sem instalar o pacote,
+abra o app com `LARAFIM_LOCALHOST=1`.
+
+Os dois instaladores usam a mesma pasta de dados. Quem vem do instalador normal passa para
+`.localhost` ao abrir a versão da Store, e o painel do projeto oferece trocar o endereço antigo no
+`.env`. Quem volta para o instalador normal continua com `.localhost` até trocar o sufixo em
+*Configurações › Rede e domínios*.
 
 ## Capacidades restritas: justificativa no envio
 
@@ -48,32 +55,30 @@ caracteres**. Cole cada bloco abaixo na caixa correspondente. A explicação com
 caminhos gravados, proteções, suporte e garantia) fica em [CAPABILITIES.md](CAPABILITIES.md), que os
 textos linkam no `main`: ele precisa estar no GitHub antes do envio.
 
-A segunda recusa (0.1.3) pediu só "um contato de suporte válido ou site do desenvolvedor": por isso
-cada caixa termina com `Support contact:`. Troque `<SEU E-MAIL>` pelo e-mail de suporte só na hora de
+Cada caixa termina com `Support contact:`. Troque `<SEU E-MAIL>` pelo e-mail de suporte só na hora de
 colar (dado pessoal não entra no repositório) e preencha o mesmo contato em *Propriedades › Informações
 de contato de suporte* e o site em *Site*.
 
-A primeira versão foi recusada no envio da 0.1.2 (política 10.6.3, "forneça informações novas ou
-ampliadas"). Se mudar o comportamento do hosts, do PATH ou da pasta de dados, atualize os dois arquivos.
+`allowElevation` foi negada (política 10.6.3), e a própria Microsoft sugeriu removê-la. Não a declare de
+novo: ela é reservada a parceiros e organizações. Se mudar o comportamento do PATH ou da pasta de dados,
+atualize este arquivo e o CAPABILITIES.md.
+
+### Notas para certificação
+
+```text
+The allowElevation capability was removed from this package, as suggested in the previous review (10.6.3). The app no longer asks for administrator rights and does not write the Windows hosts file: local projects now open at http://<project>.localhost.
+```
 
 ### runFullTrust
 
 ```text
-Open-source dev tool (Tauri/WebView2) that installs PHP, Node.js and databases and runs them as local processes (PHP-FastCGI, MariaDB, PostgreSQL, Redis, Mailpit) plus an HTTP gateway on 127.0.0.1 only. Needs a full-trust Win32 process. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
+Open-source dev tool (Tauri/WebView2) that installs PHP, Node.js and databases and runs them as local processes (PHP-FastCGI, MariaDB, PostgreSQL, Redis, Mailpit) plus an HTTP gateway on localhost only (127.0.0.1 and ::1). Needs a full-trust Win32 process. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
 ```
 
 ### unvirtualizedResources
 
 ```text
-Terminal runs outside the package and must find the PHP/Node Larafim installs. Writes ONLY to %LOCALAPPDATA%\Larafim and, if the user opts in (off by default), one entry %LOCALAPPDATA%\Larafim\bin in HKCU\Environment Path. No HKLM. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
-I confirm it is used only for this and writes only to these paths.
-Support contact: <SEU E-MAIL> | Website: https://github.com/josevictoremiliano/larafim
-```
-
-### allowElevation
-
-```text
-Only to add "127.0.0.1 <project>.offline" lines to etc\hosts after the user accepts UAC. Writes ONLY Larafim's own block plus a one-time hosts.larafim-backup. Names validated twice; IP always 127.0.0.1. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
-I confirm it is used only for this and writes only to these paths.
+Terminal runs outside the package and must find the PHP/Node Larafim installs. Writes ONLY to %LOCALAPPDATA%\Larafim and, if the user opts in: HKCU Environment Path (one entry), HKCU Run (autostart), user Root store (local HTTPS CA). No HKLM. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
+I confirm it is used only for this.
 Support contact: <SEU E-MAIL> | Website: https://github.com/josevictoremiliano/larafim
 ```

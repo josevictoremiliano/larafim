@@ -29,6 +29,8 @@ export interface AppInfo {
   version: string;
   data_dir: string;
   logs_dir: string;
+  /** Sufixo fixo dos domínios (versão da Microsoft Store); `null` = editável. */
+  fixed_tld: string | null;
 }
 
 export type ProjectKind = "laravel" | "php" | "node";
@@ -67,6 +69,7 @@ const mock = {
     version: "0.1.0",
     data_dir: "C:\\Users\\voce\\AppData\\Local\\Larafim",
     logs_dir: "C:\\Users\\voce\\AppData\\Local\\Larafim\\logs",
+    fixed_tld: null,
   }),
   openDataDir: async () => {},
   openFolder: async (_path: string) => {},

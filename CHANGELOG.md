@@ -3,6 +3,19 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## v0.4.1
+
+### Microsoft Store
+
+- **A versão da Store não pede mais administrador.** Nela os projetos abrem em
+  `http://<projeto>.localhost`, sem mexer no arquivo `hosts`. O instalador normal continua com `.offline`.
+- **Endereço antigo no `.env`:** o painel do projeto avisa e troca, com cópia do arquivo e só depois da
+  sua confirmação.
+
+### Rede
+
+- O servidor local também responde em IPv6 (`::1`).
+
 ## v0.4.0
 
 ### Monorepos

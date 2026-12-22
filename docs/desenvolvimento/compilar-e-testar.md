@@ -41,6 +41,7 @@ executáveis no instalador.
 | `LARAFIM_HOME` | Pasta de dados alternativa (ex.: `C:\temp\larafim-teste`), para testar sem mexer nos seus dados |
 | `LARAFIM_LOG` | Nível de log (`info`, `debug`, `trace`) |
 | `LARAFIM_SKIP_HOSTS` | `1` = não mexe no arquivo `hosts` (sem UAC). Só para testes automáticos: o navegador não acha os domínios; use `curl -H "Host: projeto.offline" http://127.0.0.1/` |
+| `LARAFIM_LOCALHOST` | `1` = domínios fixos em `.localhost`, sem `hosts` nem UAC, como na versão da Microsoft Store |
 | `LARAFIM_PHP` / `LARAFIM_NODE` | Força a versão usada pelos atalhos do terminal |
 | `LARAFIM_SHIM_DEBUG` | `1` = o atalho explica qual versão escolheu e por quê |
 

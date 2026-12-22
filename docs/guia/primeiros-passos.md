@@ -31,6 +31,9 @@ No painel à direita, ligue o interruptor **Online**. Na primeira vez, o Windows
 administrador (UAC). O pedido serve para registrar os domínios no arquivo `hosts`, só acontece quando
 a lista de domínios muda e o programa elevado só aceita linhas `127.0.0.1 <domínio válido>`.
 
+Na versão da Microsoft Store não há esse pedido: os endereços terminam em `.localhost` em vez de
+`.offline` ([detalhes](https-e-dominios.md#versão-da-microsoft-store-localhost)).
+
 Pronto: clique no endereço ou em **Abrir no navegador**.
 
 ## 5. Banco de dados e e-mail (opcional)

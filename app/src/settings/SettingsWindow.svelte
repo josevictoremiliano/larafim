@@ -195,13 +195,17 @@
           title={t("Domínio dos projetos")}
           description={`Exemplo: ${projectUrl(app.config, "loja")}`}
         >
-          <span class="caption">.</span>
-          <input
-            class="input short"
-            bind:value={tld}
-            onblur={commitTld}
-            onkeydown={(e) => e.key === "Enter" && commitTld()}
-          />
+          {#if app.info?.fixed_tld}
+            <span class="caption" title={t("Na versão da Microsoft Store o sufixo é fixo")}>.{app.info.fixed_tld}</span>
+          {:else}
+            <span class="caption">.</span>
+            <input
+              class="input short"
+              bind:value={tld}
+              onblur={commitTld}
+              onkeydown={(e) => e.key === "Enter" && commitTld()}
+            />
+          {/if}
         </SettingRow>
         <SettingRow
           icon="server"

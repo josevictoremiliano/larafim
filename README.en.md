@@ -53,6 +53,8 @@ Requirements: Windows 10 or 11 (x64) with WebView2 (built into Windows 11).
 
 ## Platforms
 
+The Microsoft Store version uses `http://<name>.localhost` and never asks for administrator rights.
+
 Windows only for now. Larafim relies on Windows features (the `hosts` file with UAC, DPAPI, the
 registry, Job Objects) and downloads Windows builds of PHP, MariaDB and PostgreSQL.
 

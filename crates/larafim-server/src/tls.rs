@@ -211,6 +211,17 @@ mod tests {
     /// Gateway em HTTPS de verdade: cliente que só confia na CA do Larafim.
     #[tokio::test(flavor = "multi_thread")]
     async fn https_gateway_serves_site() {
+        serves_https("offline").await;
+    }
+
+    /// Versão da Store: mesma coisa em `.localhost`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn https_gateway_serves_localhost_subdomain() {
+        serves_https("localhost").await;
+    }
+
+    async fn serves_https(tld: &str) {
+        let host = format!("loja.{tld}");
         use crate::gateway::{Gateway, Routes, Site};
         use crate::pool::{PoolSettings, Pools};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -219,11 +230,11 @@ mod tests {
         std::fs::write(tmp.path().join("index.html"), "ola https").unwrap();
         let mut routes = Routes::default();
         routes.sites.insert(
-            "loja.offline".into(),
+            host.clone(),
             Site { name: "loja".into(), docroot: tmp.path().to_path_buf(), php: None, php_missing: false, online: true, proxy: None, ws: None },
         );
-        let ca = generate_ca("offline", "teste").unwrap();
-        let resolver = Arc::new(SniResolver::new(&ca, "offline").unwrap());
+        let ca = generate_ca(tld, "teste").unwrap();
+        let resolver = Arc::new(SniResolver::new(&ca, tld).unwrap());
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let gw = Gateway::start_tls(port, Arc::new(std::sync::RwLock::new(routes)), Pools::new(PoolSettings::default()), server_config(resolver))
             .await
@@ -238,9 +249,9 @@ mod tests {
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
         let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let name = rustls::pki_types::ServerName::try_from("loja.offline").unwrap();
+        let name = rustls::pki_types::ServerName::try_from(host.clone()).unwrap();
         let mut tls = connector.connect(name, tcp).await.expect("certificado aceito pela CA");
-        tls.write_all(b"GET / HTTP/1.1\r\nHost: loja.offline\r\nConnection: close\r\n\r\n").await.unwrap();
+        tls.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
         let mut out = String::new();
         tls.read_to_string(&mut out).await.ok();
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
