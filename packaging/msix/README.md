@@ -37,6 +37,7 @@ ficam, como no instalador NSIS.
 |---|---|---|
 | Domínio dos projetos | `.offline` (dá para trocar), no arquivo `hosts` com UAC | sempre `.localhost`, sem `hosts` e sem UAC |
 | Iniciar com o Windows | caminho do `larafim-app.exe` | alias `larafim.exe` (caminho fixo entre versões) |
+| Servidor MCP | `larafim-mcp.exe` | `larafim.exe --mcp` (um aplicativo só: a Store recusa `AppListEntry="none"`) |
 | Verificar versão nova no GitHub | sim | não (a Store atualiza) |
 | Idioma inicial | escolhido no instalador | idioma do Windows |
 

@@ -9,9 +9,9 @@ abre essa tela com um clique. Desligar não interrompe tarefas que já começara
 ou a criação de um projeto: elas terminam normalmente.
 
 - No VS Code, selecione **Adicionar ao VS Code**. Revise a configuração no editor e confirme a instalação.
-- Em outro cliente que aceita `mcpServers`, copie o JSON mostrado na tela e adicione o servidor `larafim` à configuração do cliente. Se o cliente usar outro formato, use o mesmo caminho de `command` e as variáveis de `env`, quando presentes.
+- Em outro cliente que aceita `mcpServers`, copie o JSON mostrado na tela e adicione o servidor `larafim` à configuração do cliente. Se o cliente usar outro formato, use o mesmo caminho de `command`, os `args` e as variáveis de `env`, quando presentes.
 
-O cliente inicia `larafim-mcp.exe` no Windows e conversa com ele por `stdio`, a entrada e a saída do processo. Em desenvolvimento, `npm run tauri dev` prepara o executável antes de abrir o aplicativo.
+O cliente inicia `larafim-mcp.exe` no Windows (na versão da Microsoft Store, `larafim.exe --mcp`) e conversa com ele por `stdio`, a entrada e a saída do processo. Em desenvolvimento, `npm run tauri dev` prepara o executável antes de abrir o aplicativo.
 
 Mantenha o Larafim aberto ou na bandeja para consultar o estado e executar as ferramentas da instância local. O servidor MCP encaminha as operações para o aplicativo, que gerencia os projetos e serviços. Com o aplicativo fechado, `projects_list` continua disponível pelo disco. Seu campo `online` indica a preferência salva.
 

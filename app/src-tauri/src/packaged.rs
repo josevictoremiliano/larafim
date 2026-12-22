@@ -48,14 +48,18 @@ fn detect() -> bool {
     false
 }
 
+/// Caminho fixo do alias, se ele existir (a pessoa pode desligá-lo no Windows).
+pub fn alias() -> Option<PathBuf> {
+    let alias = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps").join(ALIAS);
+    // Confere o link em si, sem abrir o destino.
+    alias.symlink_metadata().is_ok().then_some(alias)
+}
+
 /// Executável para abrir o Larafim de fora (registro Run, UAC): o alias no
 /// pacote MSIX; senão o próprio executável.
 pub fn launch_exe() -> std::io::Result<PathBuf> {
-    if is_packaged()
-        && let Some(local) = std::env::var_os("LOCALAPPDATA")
-    {
-        let alias = PathBuf::from(local).join(r"Microsoft\WindowsApps").join(ALIAS);
-        if alias.exists() {
+    if is_packaged() {
+        if let Some(alias) = alias() {
             return Ok(alias);
         }
         tracing::warn!("alias {ALIAS} não encontrado; usando o executável do pacote");

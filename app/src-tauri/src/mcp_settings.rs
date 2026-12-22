@@ -13,17 +13,17 @@ const MCP_EXE: &str = "larafim-mcp.exe";
 #[derive(Serialize)]
 pub struct McpInfo {
     command: Option<String>,
+    args: Vec<&'static str>,
     data_home: Option<String>,
     features: Vec<larafim_mcp::Feature>,
 }
 
 fn mcp_executable(app: &AppHandle) -> Option<PathBuf> {
     if crate::packaged::is_packaged() {
-        // O caminho dentro de WindowsApps muda a cada versão do MSIX.
-        let alias = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join(r"Microsoft\WindowsApps")
-            .join(MCP_EXE);
-        return alias.is_file().then_some(alias);
+        // No MSIX o próprio app atende com `--mcp`, pelo alias: o Windows aceita
+        // um executável com alias por aplicativo, e a Store recusa um segundo
+        // aplicativo oculto. Sem o alias não há caminho estável para oferecer.
+        return crate::packaged::alias();
     }
 
     let sibling = std::env::current_exe().ok().map(|p| p.with_file_name(MCP_EXE));
@@ -46,12 +46,16 @@ pub fn mcp_info(app: AppHandle) -> McpInfo {
     } else {
         mcp_executable(&app).and_then(|p| p.into_os_string().into_string().ok())
     };
+    let args = if crate::packaged::is_packaged() { vec![larafim_mcp::stdio::FLAG] } else { Vec::new() };
     let features = app.state::<crate::mcp_bridge::Bridge>().features();
-    McpInfo { command, data_home, features }
+    McpInfo { command, args, data_home, features }
 }
 
-fn vscode_install_link(command: &str, data_home: Option<&str>) -> String {
+fn vscode_install_link(command: &str, args: &[&str], data_home: Option<&str>) -> String {
     let mut configuration = json!({ "name": "larafim", "type": "stdio", "command": command });
+    if !args.is_empty() {
+        configuration["args"] = json!(args);
+    }
     if let Some(data_home) = data_home {
         configuration["env"] = json!({ "LARAFIM_HOME": data_home });
     }
@@ -60,10 +64,10 @@ fn vscode_install_link(command: &str, data_home: Option<&str>) -> String {
 
 #[tauri::command]
 pub fn mcp_open_vscode(app: AppHandle) -> Result<(), String> {
-    let McpInfo { command, data_home, .. } = mcp_info(app.clone());
+    let McpInfo { command, args, data_home, .. } = mcp_info(app.clone());
     let command = command.ok_or_else(|| t!("O executável do MCP não foi encontrado."))?;
     app.opener()
-        .open_url(vscode_install_link(&command, data_home.as_deref()), None::<&str>)
+        .open_url(vscode_install_link(&command, &args, data_home.as_deref()), None::<&str>)
         .map_err(|e| {
             tracing::warn!("não foi possível abrir o link do VS Code: {e}");
             t!("Não foi possível abrir o link do VS Code.")
@@ -78,23 +82,24 @@ mod tests {
     fn link_do_vscode_codifica_caminhos_como_dados() {
         let command = r"C:\Dev & projetos\100%\larafim-mcp.exe";
         let data_home = r"D:\pasta de teste\#restrita";
-        let uri = vscode_install_link(command, Some(data_home));
+        let uri = vscode_install_link(command, &["--mcp"], Some(data_home));
         let encoded = uri.strip_prefix("vscode:mcp/install?").unwrap();
         assert!(!encoded.contains(['#', '&', ' ']));
         let decoded = percent_encoding::percent_decode_str(encoded).decode_utf8().unwrap();
         let actual: serde_json::Value = serde_json::from_str(&decoded).unwrap();
         assert_eq!(actual, json!({
-            "name": "larafim", "type": "stdio", "command": command,
+            "name": "larafim", "type": "stdio", "command": command, "args": ["--mcp"],
             "env": { "LARAFIM_HOME": data_home },
         }));
     }
 
     #[test]
     fn link_do_vscode_omite_raiz_padrao() {
-        let uri = vscode_install_link(r"C:\Larafim\larafim-mcp.exe", None);
+        let uri = vscode_install_link(r"C:\Larafim\larafim-mcp.exe", &[], None);
         let encoded = uri.strip_prefix("vscode:mcp/install?").unwrap();
         let decoded = percent_encoding::percent_decode_str(encoded).decode_utf8().unwrap();
         let actual: serde_json::Value = serde_json::from_str(&decoded).unwrap();
         assert!(actual.get("env").is_none());
+        assert!(actual.get("args").is_none());
     }
 }

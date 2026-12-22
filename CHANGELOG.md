@@ -11,6 +11,8 @@ As versões do Larafim e o que mudou em cada uma. O instalador de cada versão f
   `http://<projeto>.localhost`, sem mexer no arquivo `hosts`. O instalador normal continua com `.offline`.
 - **Endereço antigo no `.env`:** o painel do projeto avisa e troca, com cópia do arquivo e só depois da
   sua confirmação.
+- **Assistentes de IA:** na versão da Store, o servidor MCP é o próprio `larafim.exe --mcp`. A tela do
+  MCP já mostra a configuração certa.
 
 ### Rede
 

@@ -1,5 +1,6 @@
 # Monta o pacote MSIX da Microsoft Store a partir do que o `tauri build` já
-# compilou (target/release/larafim-app.exe, larafim-shim.exe e larafim-mcp.exe).
+# compilou (target/release/larafim-app.exe e larafim-shim.exe). O larafim-mcp.exe fica
+# de fora: no pacote o próprio app atende ao MCP, com `--mcp`.
 #
 #   .\scripts\msix.ps1          # pacote sem assinatura: é o que vai para a Store (ela assina)
 #   .\scripts\msix.ps1 -Sign    # assina com um certificado de teste, só para instalar neste PC
@@ -22,7 +23,12 @@ $version = (Get-Content (Join-Path $root "app/src-tauri/tauri.conf.json") -Raw |
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "versão inesperada em tauri.conf.json: $version" }
 $msixVersion = "$version.0"
 
-$executables = "larafim-app.exe", "larafim-shim.exe", "larafim-mcp.exe"
+$executables = "larafim-app.exe", "larafim-shim.exe"
+
+# O MakeAppx aceita, mas o Partner Center recusa: falha aqui, antes de enviar.
+$manifest = [xml](Get-Content $template -Raw -Encoding utf8)
+if ($manifest.SelectNodes("//*[@AppListEntry='none']").Count) { throw "AppListEntry=`"none`" no manifesto: a Store recusa aplicativo oculto" }
+if ($manifest.SelectNodes("//*[@Name='allowElevation']").Count) { throw "allowElevation no manifesto: a Store negou essa capacidade" }
 foreach ($exe in $executables) {
     if (-not (Test-Path (Join-Path $release $exe))) {
         throw "$exe não encontrado em $release. Rode antes: cd app; npx tauri build"
