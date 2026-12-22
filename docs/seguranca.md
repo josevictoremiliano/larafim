@@ -246,7 +246,7 @@ estiver ligado: o token de confirmação prova que houve prévia, não que a pes
 domínio local, início com o Windows, pastas de projetos e verificação de atualizações exigem prévia
 em `config_set`, e certificado e `hosts` só abrem a tela para a pessoa decidir.
 
-O cliente de IA executa `larafim-mcp.exe` e usa a entrada e saída do processo. O servidor disponibiliza
+O cliente de IA executa `larafim-mcp.exe` (na versão da Store, `larafim.exe --mcp`) e usa a entrada e saída do processo. O servidor disponibiliza
 `projects_list` em modo de leitura e valida os argumentos antes de acessar os arquivos. A ferramenta
 retorna caminhos e metadados dos projetos consultados. A seção MCP das Configurações gera o link do VS
 Code com um esquema fixo e inclui apenas a configuração local do executável e `LARAFIM_HOME` quando

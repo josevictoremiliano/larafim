@@ -3,6 +3,7 @@
 //! Processos de serviços e alterações ficam no aplicativo desktop.
 
 pub mod pipe;
+pub mod stdio;
 pub use rmcp::schemars;
 use larafim_core::{Error, Paths};
 use rmcp::handler::server::common::schema_for_input;

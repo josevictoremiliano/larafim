@@ -19,8 +19,10 @@ export interface McpFeature {
 }
 
 export interface McpInfo {
-  /** Caminho do executável `larafim-mcp`; `null` quando não está instalado. */
+  /** Caminho do servidor MCP; `null` quando não está instalado. */
   command: string | null;
+  /** Argumentos do comando (na versão da Store, o próprio app com `--mcp`). */
+  args: string[];
   /** Só vem quando o app roda com `LARAFIM_HOME` explícito (instância de teste). */
   data_home: string | null;
   features: McpFeature[];
@@ -68,9 +70,10 @@ export function readFeatures(raw: unknown): McpFeatures {
 }
 
 /** Configuração `mcpServers` para clientes que usam esse formato (stdio local). */
-export function mcpConfigJson(info: Pick<McpInfo, "command" | "data_home">): string | null {
+export function mcpConfigJson(info: Pick<McpInfo, "command" | "args" | "data_home">): string | null {
   if (!info.command) return null;
-  const server: { command: string; env?: Record<string, string> } = { command: info.command };
+  const server: { command: string; args?: string[]; env?: Record<string, string> } = { command: info.command };
+  if (info.args.length) server.args = info.args;
   if (info.data_home) server.env = { LARAFIM_HOME: info.data_home };
   return JSON.stringify({ mcpServers: { larafim: server } }, null, 2);
 }
@@ -103,6 +106,7 @@ const mock = {
   // Como o Rust: título e descrição passam pela tradução ao responder.
   info: async (): Promise<McpInfo> => ({
     command: mockMode === "missing" ? null : "C:\\Users\\voce\\AppData\\Local\\Programs\\Larafim\\larafim-mcp.exe",
+    args: [],
     data_home: mockMode === "test" ? "C:\\Users\\voce\\AppData\\Local\\Temp\\larafim-teste" : null,
     features:
       mockMode === "broken"
