@@ -56,9 +56,10 @@ caracteres**. Cole cada bloco abaixo na caixa correspondente. A explicação com
 caminhos gravados, proteções, suporte e garantia) fica em [CAPABILITIES.md](CAPABILITIES.md), que os
 textos linkam no `main`: ele precisa estar no GitHub antes do envio.
 
-Cada caixa termina com `Support contact:`. Troque `<SEU E-MAIL>` pelo e-mail de suporte só na hora de
-colar (dado pessoal não entra no repositório) e preencha o mesmo contato em *Propriedades › Informações
-de contato de suporte* e o site em *Site*.
+O contato de suporte é o e-mail público do projeto, `contato@jotav.me`. A Store recusou a justificativa
+sem um contato ou site válido, então não use o GitHub Issues nesse campo. Em *Propriedades*, preencha
+*Informações de contato de suporte* com o mesmo e-mail e *Site* com `https://larafim.jotav.me`. Antes de
+enviar, confira se o site e `/support/` (pasta [site/](../../site)) abrem sem login.
 
 `allowElevation` foi negada (política 10.6.3), e a própria Microsoft sugeriu removê-la. Não a declare de
 novo: ela é reservada a parceiros e organizações. Se mudar o comportamento do PATH ou da pasta de dados,
@@ -67,19 +68,26 @@ atualize este arquivo e o CAPABILITIES.md.
 ### Notas para certificação
 
 ```text
-The allowElevation capability was removed from this package, as suggested in the previous review (10.6.3). The app no longer asks for administrator rights and does not write the Windows hosts file: local projects now open at http://<project>.localhost.
+This submission provides a valid support contact and website for the unvirtualizedResources justification:
+Support email: contato@jotav.me
+Support page: https://larafim.jotav.me/support/
+Website: https://larafim.jotav.me
+The capability is needed because terminals and editors (PowerShell, Windows Terminal, VS Code) run outside the package and must reach the PHP, Node.js and Composer that Larafim installs. Changing the user's PATH is optional, off by default and reversible in Settings > Terminal.
+allowElevation is no longer declared: the app never asks for administrator rights and does not write the Windows hosts file.
 ```
 
 ### runFullTrust
 
 ```text
 Open-source dev tool (Tauri/WebView2) that installs PHP, Node.js and databases and runs them as local processes (PHP-FastCGI, MariaDB, PostgreSQL, Redis, Mailpit) plus an HTTP gateway on localhost only (127.0.0.1 and ::1). Needs a full-trust Win32 process. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
+Support contact: contato@jotav.me | https://larafim.jotav.me/support/
 ```
 
 ### unvirtualizedResources
 
 ```text
-Terminal runs outside the package and must find the PHP/Node Larafim installs. Writes ONLY to %LOCALAPPDATA%\Larafim and, if the user opts in: HKCU Environment Path (one entry), HKCU Run (autostart), user Root store (local HTTPS CA). No HKLM. Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
-I confirm it is used only for this.
-Support contact: <SEU E-MAIL> | Website: https://github.com/josevictoremiliano/larafim
+Terminals and VS Code run outside the package and must find the PHP/Node Larafim installs. Writes to %LOCALAPPDATA%\Larafim, its WebView2 data folder and, only if the user opts in: HKCU Environment Path (one entry), HKCU Run, user Root store (local HTTPS CA). No HKLM. Used only for this.
+Support contact: contato@jotav.me | https://larafim.jotav.me/support/
+Website: https://larafim.jotav.me
+Details: https://github.com/josevictoremiliano/larafim/blob/main/packaging/msix/CAPABILITIES.md
 ```

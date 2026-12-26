@@ -1,6 +1,6 @@
 # Política de privacidade · Privacy policy
 
-*Última atualização / Last updated: 2026-11-24*
+*Última atualização / Last updated: 2026-12-26*
 
 [Português](#português) · [English](#english)
 
@@ -33,7 +33,7 @@ sai do seu computador.
 
 **Contato**
 
-Dúvidas: abra uma issue em <https://github.com/josevictoremiliano/larafim/issues>.
+Dúvidas: escreva para <contato@jotav.me> ou veja a [página de suporte](https://larafim.jotav.me/support/).
 
 ## English
 
@@ -64,4 +64,4 @@ computer.
 
 **Contact**
 
-Questions: open an issue at <https://github.com/josevictoremiliano/larafim/issues>.
+Questions: email <contato@jotav.me> or see the [support page](https://larafim.jotav.me/support/).

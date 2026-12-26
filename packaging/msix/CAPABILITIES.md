@@ -2,11 +2,17 @@
 
 Full justification for the restricted capabilities declared in the MSIX package
 ([AppxManifest.xml](AppxManifest.xml)). Larafim is a free, open-source local development tool for
-Windows (similar to Laravel Herd or Laragon). Source code: https://github.com/josevictoremiliano/larafim
+Windows (similar to Laravel Herd or Laragon).
+
+- **Developer:** José Victor (publisher `jotav`)
+- **Support contact:** contato@jotav.me
+- **Support page:** https://larafim.jotav.me/support/
+- **Website:** https://larafim.jotav.me
+- **Source code:** https://github.com/josevictoremiliano/larafim
 
 ## runFullTrust
 
-Larafim is a free, open-source desktop developer tool for Windows (Tauri/WebView2), similar to Laravel Herd or Laragon. It installs PHP, Node.js and databases for the user's local web projects and starts them as local processes (PHP-FastCGI, MariaDB, PostgreSQL, Redis, Mailpit), plus a local HTTP gateway listening only on localhost (127.0.0.1 and ::1). This requires a full-trust Win32 process. Source code and support: https://github.com/josevictoremiliano/larafim
+Larafim is a free, open-source desktop developer tool for Windows (Tauri/WebView2), similar to Laravel Herd or Laragon. It installs PHP, Node.js and databases for the user's local web projects and starts them as local processes (PHP-FastCGI, MariaDB, PostgreSQL, Redis, Mailpit), plus a local HTTP gateway listening only on localhost (127.0.0.1 and ::1). This requires a full-trust Win32 process. Source code: https://github.com/josevictoremiliano/larafim. Support: contato@jotav.me
 
 ## unvirtualizedResources
 
@@ -16,13 +22,13 @@ Larafim is a free, open-source desktop developer tool for Windows (Tauri/WebView
 
 **Alternatives evaluated.** Keeping data in the package's private folder (terminal cannot see it); app execution aliases for php/node (processes run inside the package, so Composer and npm global caches/packages go to a virtualized location that differs from what every other tool uses); asking users to edit PATH by hand (error-prone).
 
-**Least privilege.** Unvirtualized writes go only to: %LOCALAPPDATA%\Larafim\ (runtimes, settings, logs, local databases) and the "Path" value of HKCU\Environment (adding/removing exactly %LOCALAPPDATA%\Larafim\bin, every other entry preserved). Two more optional, user-initiated writes, both off by default and undone from the same screen: the "Larafim" value of HKCU\Software\Microsoft\Windows\CurrentVersion\Run ("Start with Windows"), and Larafim's local HTTPS certificate authority in the current user's Trusted Root store (only after the user clicks "Trust" and confirms the Windows security prompt; the CA is name-constrained to `.localhost`). No HKLM keys, no system PATH, no Windows services.
+**Least privilege.** Larafim itself writes, unvirtualized, to: %LOCALAPPDATA%\Larafim\ (runtimes, settings, logs, local databases), %LOCALAPPDATA%\dev.larafim.app\ (WebView2 data of the app's own window) and, if the user opts in, the "Path" value of HKCU\Environment (adding/removing exactly %LOCALAPPDATA%\Larafim\bin, every other entry preserved). Two more optional, user-initiated writes, both off by default and undone from the same screen: the "Larafim" value of HKCU\Software\Microsoft\Windows\CurrentVersion\Run ("Start with Windows"), and Larafim's local HTTPS certificate authority in the current user's Trusted Root store (only after the user clicks "Trust" and confirms the Windows security prompt; the CA is name-constrained to `.localhost`). No HKLM keys, no system PATH, no Windows services. Developer tools the user runs through Larafim (Composer, npm and similar) keep their own standard per-user caches in AppData, the same ones they use when run from any terminal.
 
 **Safeguards.** PATH change is opt-in and reversible from the same switch; user projects are never modified without confirmation; all input from projects and downloads is validated (HTTPS + SHA-256 for downloads), covered by automated tests with malicious input. No telemetry. Privacy: https://github.com/josevictoremiliano/larafim/blob/main/PRIVACY.md
 
-**Support.** https://github.com/josevictoremiliano/larafim/issues
+**Support.** Email contato@jotav.me or visit https://larafim.jotav.me/support/ (no account needed).
 
-**Assurance.** I confirm this capability is used only for the purposes above and that Larafim writes, through it, only to the locations listed above.
+**Assurance.** I confirm this capability is used only for the purposes above and that Larafim itself writes, through it, only to the locations listed above; the developer tools it runs only use their own standard caches, as described.
 
 ## No elevation
 
