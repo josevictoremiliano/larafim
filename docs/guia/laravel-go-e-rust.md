@@ -11,15 +11,38 @@ Em *Configurações › Go e Rust*:
   Larafim. Se você já tem o Go no PATH, não precisa: o Larafim usa o seu, até instalar o dele.
 - **Laravel Rust:** o Larafim só confere. Instale o Rust pelo [rustup](https://rustup.rs) e, no Windows,
   também as ferramentas C++ da Microsoft. Depois, feche o Larafim pela bandeja e abra de novo.
-- **Laravel CLI** (opcional): o comando `laravel`, que roda os comandos do projeto no
+- **Laravel CLI**: necessária para criar projetos. É também o comando `laravel`, que roda os comandos do projeto no
   [terminal](terminal.md#go-e-cli-do-laravel).
 
 O Larafim guarda uma versão só do Go, a estável mais nova, porque ela compila projetos antigos. Se o
 `go.mod` pedir uma versão maior, o próprio Go a baixa. **Atualizar** o Go reinicia os projetos Laravel Go
 que estiverem ligados. Para remover, desligue-os antes.
 
-O Node vem do próprio Larafim, como nos outros projetos. O Larafim ainda não cria projetos Laravel Go e
-Rust: importe a pasta de um que já existe.
+O Node vem do próprio Larafim, como nos outros projetos.
+
+## Criar um projeto
+
+Em **Novo Laravel**, escolha **Go** ou **Rust**. O Larafim roda o instalador oficial (`laravel new`), que
+baixa o projeto inicial (Inertia e React), cria o `.env` e a chave, instala o front-end e compila. No fim,
+o projeto entra na lista, pronto para ligar.
+
+É preciso ter o Go ou o Rust, a **Laravel CLI** do Larafim e o Node. Se faltar algo, a janela diz o quê e
+abre a tela certa das Configurações.
+
+| Opção | O que faz |
+|---|---|
+| **PostgreSQL** (padrão) | Cria o banco no PostgreSQL do Larafim, grava o `DATABASE_URL` e roda as migrations |
+| **Configurar depois** | Deixa o `.env` como o Laravel criou. Sessão, cache e fila só funcionam com um banco |
+| **Repositório Git** | `git init` e um commit inicial |
+
+- O nome precisa começar com uma letra. No Rust, `build`, `deps`, `examples` e `incremental` não servem.
+- Um projeto Rust novo leva alguns minutos para compilar e ocupa cerca de 2 GB; um em Go, perto de 300 MB.
+- Se o banco falhar, o projeto continua criado e na lista, com um aviso. Escolha o banco em **Serviços** e
+  rode `migrate`.
+- Se a criação falhar ou for cancelada, a pasta fica incompleta: apague-a antes de tentar de novo.
+- Starter kits, Times, Pest e Boost só existem no PHP.
+
+Para usar um projeto que já existe, importe a pasta dele.
 
 ## Ligar o projeto
 

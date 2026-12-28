@@ -232,6 +232,7 @@ pub fn run() {
             tools::xdebug_set,
             tools::project_run,
             tools::laravel_kits,
+            tools::laravel_missing,
             tools::laravel_create,
             tools::laravel_cancel,
             node_create::node_create_info,

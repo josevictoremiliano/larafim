@@ -31,6 +31,8 @@ export interface XdebugInfo {
 }
 
 export type Worker = "queue" | "schedule" | "reverb";
+/** Linguagem do projeto novo. */
+export type Stack = "php" | "go" | "rust";
 export type Kit = "none" | "react" | "vue" | "svelte" | "livewire";
 
 /** Starter kit do "Novo Laravel" (a lista vem do Rust; sempre o Laravel mais novo). */
@@ -83,14 +85,25 @@ export interface RunResult {
 export interface NewLaravel {
   name: string;
   root: string;
-  php: string;
-  kit: Kit;
+  stack: Stack;
+  /** Só no PHP (`null` em Go e Rust). */
+  php: string | null;
+  kit: Kit | null;
   teams: boolean;
   /** Etapas extras, como no `laravel new`. */
   git: boolean;
   pest: boolean;
   boost: boolean;
-  database: "sqlite" | "mariadb";
+  /** PHP: SQLite ou MariaDB. Go e Rust: PostgreSQL ou configurar depois. */
+  database: "sqlite" | "mariadb" | "postgres" | "none";
+}
+
+/** O que falta para criar um projeto Go ou Rust. */
+export interface Requirement {
+  label: string;
+  section: "toolchain" | "node" | "services";
+  /** `false` = só avisa. */
+  required: boolean;
 }
 
 export interface Created {
@@ -100,6 +113,8 @@ export interface Created {
   error: string | null;
   /** Criado, mas uma etapa extra (Git, Pest, Boost) falhou. */
   warning: string | null;
+  /** Se falhou: ficou uma pasta incompleta? */
+  folder_exists: boolean;
 }
 
 export const workerKey = (path: string, w: Worker) => `${path.toLowerCase()}|${w}`;
@@ -205,11 +220,14 @@ const mock = {
     });
     return [kit("none", ""), kit("react", "React"), kit("vue", "Vue"), kit("svelte", "Svelte"), kit("livewire", "Livewire")];
   },
+  laravelMissing: async (stack: Stack, database: string): Promise<Requirement[]> =>
+    stack === "php" ? [] : database === "postgres" && stack === "rust" ? [{ label: "Laravel CLI", section: "toolchain", required: true }, { label: "PostgreSQL", section: "services", required: true }] : [],
   laravelCreate: async (input: NewLaravel) => {
     // Simula a saída real (Composer + npm) para ver o progresso no navegador.
     const key = `create:d:\\www\\${input.name}`;
     const pkgs = ["laravel/framework", "symfony/console", "symfony/mime", "nesbot/carbon", "guzzlehttp/guzzle", "laravel/tinker", "pestphp/pest"];
-    const lines = [
+    const compiled = ["Starter app downloaded  5.18s", "npm dependencies installed  8.26s", "Application compiled  3.88s", "Application ready", ...(input.git ? ["@@larafim:git"] : [])];
+    const lines = input.stack !== "php" ? compiled : [
       "@@larafim:composer",
       `Creating a "laravel/laravel" project at "./${input.name}"`,
       "Installing laravel/laravel (v13.11.0)",
@@ -231,7 +249,7 @@ const mock = {
     lines.forEach((line, i) => setTimeout(() => mockEmit("node:log", { key, line }), 350 * (i + 1)));
     const end = 350 * (lines.length + 1);
     setTimeout(() => mockEmit("node:status", { key, state: "exited", port: null, exit_code: 0, command: "" }), end);
-    setTimeout(() => mockEmit("laravel:created", { key, path: `D:\\www\\${input.name}`, ok: true, error: null, warning: null }), end + 800);
+    setTimeout(() => mockEmit("laravel:created", { key, path: `D:\\www\\${input.name}`, ok: true, error: null, warning: null, folder_exists: true }), end + 800);
     return key;
   },
   laravelCancel: async (_key: string) => {},
@@ -269,6 +287,7 @@ export const toolsApi = inTauri
       projectRun: (path: string, tool: RunTool, command: string) =>
         invoke<RunResult>("project_run", { path, tool, command }),
       laravelKits: () => invoke<LaravelKit[]>("laravel_kits"),
+      laravelMissing: (stack: Stack, database: string) => invoke<Requirement[]>("laravel_missing", { stack, database }),
       laravelCreate: (input: NewLaravel) => invoke<string>("laravel_create", { input }),
       laravelCancel: (key: string) => invoke<void>("laravel_cancel", { key }),
       nodeQuickInfo: (path: string) => invoke<NodeQuickInfo>("node_quick_info", { path }),

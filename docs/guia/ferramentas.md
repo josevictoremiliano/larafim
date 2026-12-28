@@ -81,9 +81,14 @@ Larafim, o worker usa `queue:work redis --queue=<lista>`, que processa as mesmas
 
 ## Novo projeto Laravel
 
-**Novo Laravel** (na janela principal ou na bandeja) cria um projeto com `composer create-project`,
-**sempre com a versão mais nova do Laravel**: nome, starter kit, pasta, versão do PHP, banco e, nos
-kits, a opção **Times**. No fim, o projeto já entra na lista com o `.env` configurado.
+**Novo Laravel** (na janela principal ou na bandeja) cria um projeto em **PHP**, **Go** ou **Rust**. O
+que muda em Go e Rust está em [Laravel Go e Rust](laravel-go-e-rust.md#criar-um-projeto); o resto desta
+seção vale para o PHP.
+
+O projeto é criado com `composer create-project`, **sempre com a versão mais nova do Laravel**: nome,
+starter kit, pasta, versão do PHP, banco e, nos kits, a opção **Times**. No fim, o projeto já entra na
+lista com o `.env` configurado. Com o MariaDB, o Larafim também cria o banco e roda as migrations. Se isso
+falhar, o projeto continua criado, com um aviso.
 
 | Starter kit | Pacote | Front |
 |---|---|---|
@@ -105,7 +110,7 @@ Opções extras, as mesmas do instalador oficial (`laravel new`) e na mesma orde
 |---|---|---|
 | **Testes: Pest** | ligado | Troca o PHPUnit pelo Pest e converte os testes (`pest --drift`); nos kits, o CI (`tests.yml`) passa a rodar o Pest. Com **PHPUnit**, fica como o Laravel vem. |
 | **Laravel Boost** | ligado | `composer require laravel/boost` e `boost:install`: diretrizes e servidor MCP para assistentes de IA. Acrescenta `boost:update` ao `post-update-cmd`. |
-| **Repositório Git** | desligado | `git init` e um commit para cada etapa (no branch padrão do seu Git, ou `main`). Precisa do Git instalado e de nome e e-mail configurados (`git config --global user.name` / `user.email`); o Larafim confere antes de começar. |
+| **Repositório Git** | desligado | `git init` e um commit para cada etapa (no branch padrão do seu Git, ou `main`). Precisa do Git instalado e de nome e e-mail configurados (`git config --global user.name` / `user.email`); o Larafim confere antes de começar. A cópia `.env.larafim.bak` fica fora do Git, em `.git\info\exclude`. |
 
 O Larafim lembra essas escolhas (e o starter kit) para a próxima vez. Se uma etapa extra falhar, o
 projeto continua criado e cadastrado, com um aviso e o log aberto em **Detalhes**.
@@ -120,7 +125,7 @@ tempo. Se falhar de novo, ele mostra uma dica: pastas dentro de *Documentos* cos
 pelo *Acesso controlado a pastas* do Windows; prefira uma pasta fora dela. A pasta incompleta fica no
 disco: apague-a antes de tentar de novo.
 
-O nome só aceita letras, números, `-` e `_`.
+O nome só aceita letras, números, `-` e `_`, e não começa com `-`.
 
 ## Novo projeto Node
 

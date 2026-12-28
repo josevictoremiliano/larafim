@@ -137,6 +137,11 @@ fn rust_info(paths: &Paths) -> RustInfo {
     RustInfo { version: field("release:"), cpp_tools }
 }
 
+/// O Rust está instalado, mas sem as ferramentas C++ que ele usa para compilar?
+pub fn lacks_cpp_tools(paths: &Paths) -> bool {
+    rust_info(paths).cpp_tools == Some(false)
+}
+
 #[tauri::command]
 pub async fn toolchain_overview(app: AppHandle, refresh: Option<bool>) -> CmdResult<ToolchainOverview> {
     let force = refresh.unwrap_or(false);

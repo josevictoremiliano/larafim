@@ -51,7 +51,8 @@ Código: [`download.rs`](../crates/larafim-runtimes/src/download.rs),
 - **Go e CLI do Laravel.** A versão só passa se tiver apenas números e pontos, e a URL é montada pelo
   Larafim: do catálogo vem só o SHA-256. A CLI vem de `laravel/cli-releases`, o repositório que o
   instalador oficial usa. Se o `go.mod` pedir um Go mais novo, quem baixa é o próprio Go, com a
-  verificação dele. Uma versão antiga sai do lugar inteira ou não sai, nunca apagada pela metade.
+  verificação dele. Em **Novo Laravel**, a CLI conferida baixa o projeto inicial e as dependências por
+  conta própria, como o Composer faz no PHP. Uma versão antiga sai do lugar inteira ou não sai, nunca apagada pela metade.
 - **Extração segura de zip.** Mesmo com o hash certo, o zip é tratado como hostil:
   - nenhum arquivo sai da pasta de destino (`../`, caminho absoluto, letra de unidade);
   - nada de `:` (fluxos alternativos do NTFS), nomes reservados (`CON`, `NUL`…), ponto ou espaço no
@@ -275,6 +276,7 @@ escolher a pasta dos executáveis do cliente de banco.
 | Domínios e sufixo | `hosts::tests::host_validation`, `config::tests::rejects_bad_tld` |
 | Só fontes oficiais | `download::tests::only_official_sources`, `refuses_before_connecting` |
 | Zips maliciosos | `archive::tests::refuses_path_traversal`, `refuses_symlinks`, `refuses_zip_bomb`, `refuses_too_many_entries`, `refuses_garbage` |
+| Nome de projeto novo no `cmd.exe`, inclusive lido como opção (`--php`) | `tools::tests::hostile_names_never_reach_the_shell` |
 | Catálogos do Go e da CLI do Laravel adulterados | `toolchain::tests::tampered_go_catalog_is_refused`, `cli_url_never_comes_from_the_answer` |
 | Catálogos adulterados | `mariadb::tests::tampered_catalog_is_ignored`, `php::catalog::tests::picks_nts_x64_sorted_and_rejects_unsafe_paths`, `postgres::tests::skips_without_digest`, `redis::tests::tampered_release_is_refused` |
 | Ações rápidas (artisan/composer) | `artisan::tests::hostile_commands_are_refused_or_stay_literal`, `composer_is_a_closed_list` |
