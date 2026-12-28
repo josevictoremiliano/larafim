@@ -166,7 +166,7 @@ pub fn detect(dir: &Path, root: &Path) -> Option<DetectedProject> {
 }
 
 /// Laravel para Go ou Rust, pelos mesmos sinais que o instalador oficial usa.
-fn compiled_kind(dir: &Path) -> Option<ProjectKind> {
+pub fn compiled_kind(dir: &Path) -> Option<ProjectKind> {
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
     if read("go.mod").is_some_and(|t| requires_laravel_go(&t)) {
         Some(ProjectKind::LaravelGo)

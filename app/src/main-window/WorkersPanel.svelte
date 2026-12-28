@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
-  import { onEvent } from "../lib/api";
+  import { isCompiled, onEvent } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import type { DevLog, DevStatus } from "../lib/node";
   import type { Project } from "../lib/projects";
@@ -65,7 +65,9 @@
     }
   }
 
-  const workers: Worker[] = ["queue", "schedule", "reverb"];
+  // Laravel Go/Rust: a fila já roda no `npm run dev`.
+  const compiled = $derived(isCompiled(project.kind));
+  const workers = $derived<Worker[]>(compiled ? ["schedule", "reverb"] : ["queue", "schedule", "reverb"]);
 
   // Reconfere ao voltar para a janela: a pessoa pode ter instalado o Reverb no terminal.
   $effect(() => {
@@ -102,7 +104,7 @@
     error = null;
     busy = w;
     try {
-      if (w === "reverb" && enabled && !reverb && !(await installReverb())) return;
+      if (w === "reverb" && enabled && !reverb && !compiled && !(await installReverb())) return;
       if (w === "reverb" && enabled && !(await confirmReverb())) return;
       await toolsApi.workerSet(project.path, w, enabled);
     } catch (e) {
@@ -116,7 +118,9 @@
   async function confirmReverb(): Promise<boolean> {
     const pv = await toolsApi.reverbPreview(project.path);
     if (!pv.installed) {
-      error = t("O Reverb não está instalado neste projeto.");
+      error = compiled
+        ? t('O Reverb é uma opção deste projeto: acrescente "reverb" às features do laravel-rust no Cargo.toml.')
+        : t("O Reverb não está instalado neste projeto.");
       return false;
     }
     const lines = pv.diff.map((d) => `${d.key}: ${d.before ?? "—"} → ${d.after ?? t("(comentada)")}`).join("\n");
@@ -221,6 +225,7 @@
     <pre>{(logs[w] ?? []).join("\n")}</pre>
   {/if}
 {/each}
+{#if compiled}<p class="caption">{t("Depois de mudar o código, desligue e ligue o worker para ele usar a versão nova.")}</p>{/if}
 {#if error}<p class="caption err">{error}</p>{/if}
 
 <style>

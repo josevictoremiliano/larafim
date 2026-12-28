@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use larafim_core::envfile::{self, DiffLine, EnvChange};
+use larafim_core::projects::compiled_kind;
 use larafim_core::store::same_path;
 use larafim_core::{ProjectKind, ProjectView, reverb, safety};
 use larafim_runtimes::php::{self as rphp};
@@ -483,6 +484,17 @@ fn clear_config_cache(app: &AppHandle, path: &Path) {
     tracing::info!(path = %path.display(), ok, "config:clear depois de mudar o .env");
 }
 
+/// Laravel Go/Rust lê o `.env` só ao subir, e o PHP a cada requisição.
+async fn restart_app_if_running(app: &AppHandle, path: &Path) {
+    let Ok(view) = view_of(app, path) else { return };
+    if view.kind.is_compiled()
+        && app.state::<ServerState>().dev.is_running(&crate::server::dev_key(path))
+        && let Err(e) = crate::server::restart_dev(app.clone(), path.to_path_buf()).await
+    {
+        tracing::warn!(project = view.name, "servidor do projeto não reiniciou: {}", e.message);
+    }
+}
+
 /// Depois de mudar o `.env`: limpa o cache de configuração e reinicia os
 /// workers que estão rodando (processos longos leem o `.env` só ao subir).
 pub fn env_changed(app: &AppHandle, path: &Path) {
@@ -490,6 +502,7 @@ pub fn env_changed(app: &AppHandle, path: &Path) {
     tauri::async_runtime::spawn(async move {
         let (a, p) = (app.clone(), path.clone());
         let _ = tauri::async_runtime::spawn_blocking(move || clear_config_cache(&a, &p)).await;
+        restart_app_if_running(&app, &path).await;
         let Ok(view) = view_of(&app, &path) else { return };
         for w in ["queue", "schedule", "reverb"] {
             if app.state::<ServerState>().dev.is_running(&worker_key(&path, w))
@@ -618,6 +631,19 @@ pub(crate) struct Captured {
 
 /// Como `run_captured`, sem juntar as saídas. Falha ao abrir vira `stderr`.
 pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> Captured {
+    run_with(exe, args, cwd, env, timeout, None)
+}
+
+/// Como `run_split`, mas o tempo limite (e o fim do Larafim) encerra também
+/// os processos que o programa abriu: um compilador não pode ficar para trás.
+pub(crate) fn run_tree(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> Captured {
+    run_with(exe, args, cwd, env, timeout, Some(larafim_server::devserver::job::Job::new()))
+}
+
+fn run_with(
+    exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration,
+    job: Option<larafim_server::devserver::job::Job>,
+) -> Captured {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -633,6 +659,11 @@ pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, S
         Ok(c) => c,
         Err(e) => return Captured { ok: false, timed_out: false, stdout: Vec::new(), stderr: e.to_string().into_bytes() },
     };
+    #[cfg(windows)]
+    if let Some(job) = &job {
+        use std::os::windows::io::AsRawHandle;
+        job.assign(child.as_raw_handle());
+    }
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -649,6 +680,9 @@ pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, S
         match child.try_wait() {
             Ok(Some(s)) => break (s.success(), false),
             Ok(None) if started.elapsed() > timeout => {
+                if let Some(job) = &job {
+                    job.terminate();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break (false, true);
@@ -676,6 +710,20 @@ pub(crate) async fn project_run_locked(app: AppHandle, guard: &crate::project_en
         let result = crate::node_quick::run(&app, &view, tool == "node-install", &command).await;
         tracing::info!(path = %path.display(), tool, command, ok = result.as_ref().is_ok_and(|r| r.ok), "ação rápida");
         return result;
+    }
+    // Laravel Go/Rust: o comando é do próprio programa, sem PHP.
+    if view.kind.is_compiled() {
+        if tool != "artisan" {
+            return Err(t!("ferramenta desconhecida"));
+        }
+        let mut args = larafim_core::artisan::app_args(&command)?;
+        // Cache, fila e sessão usam o banco por padrão: liga para qualquer comando.
+        crate::server::start_project_db(&app, &view).await?;
+        args.push("--no-interaction".into());
+        let started = std::time::Instant::now();
+        let (ok, output) = crate::compiled::run(&app, &path, args).await?;
+        tracing::info!(path = %path.display(), tool, command, ok, "ação rápida");
+        return Ok(RunResult { ok, output, millis: started.elapsed().as_millis() as u64 });
     }
     let paths = app.state::<AppState>().paths.clone();
     let installed = rphp::list_installed(&paths.php_dir());
@@ -739,12 +787,20 @@ fn worker_command(worker: &str) -> Option<&'static str> {
     }
 }
 
-/// Sobe um worker com o PHP do projeto.
+/// O projeto aceita este worker? No Go e no Rust a fila já roda no `npm run dev`.
+fn check_worker(kind: ProjectKind, worker: &str) -> Result<(), String> {
+    match kind {
+        ProjectKind::Laravel => Ok(()),
+        _ if !kind.is_compiled() => Err(t!("workers só existem em projetos Laravel")),
+        _ if worker == "queue" => Err(t!("neste projeto a fila já roda junto com o servidor (npm run dev)")),
+        _ => Ok(()),
+    }
+}
+
+/// Sobe um worker com o PHP do projeto (ou com o próprio programa, no Go e no Rust).
 pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result<(), String> {
     let args = worker_command(worker).ok_or_else(|| t!("worker desconhecido"))?;
-    if view.kind != ProjectKind::Laravel {
-        return Err(t!("workers só existem em projetos Laravel"));
-    }
+    check_worker(view.kind, worker)?;
     let key = worker_key(&view.path, worker);
     // O Reverb escuta na porta do projeto (a linha de comando vale mais que o
     // .env), para dois projetos não disputarem a 8080.
@@ -770,6 +826,22 @@ pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result
     } else {
         args.to_string()
     };
+    if view.kind.is_compiled() {
+        let dev = &app.state::<ServerState>().dev;
+        // Para antes: o programa aberto não deixa apagar o arquivo antigo.
+        dev.stop(&key);
+        let args = args.trim_start_matches("artisan ");
+        return dev
+            .start(DevSpec {
+                key,
+                cwd: view.path.clone(),
+                command: crate::compiled::worker_command(app, view, worker, args)?,
+                node_dir: app.state::<AppState>().paths.bin_dir(),
+                env: vec![("NO_COLOR".into(), "1".into())],
+                fixed_port: None,
+            })
+            .map_err(|e| e.to_string());
+    }
     let installed = rphp::list_installed(&app.state::<AppState>().paths.php_dir());
     let (php, _) = crate::server::php_for(view, &installed);
     let php = php.ok_or_else(|| t!("nenhum PHP instalado atende a este projeto"))?;
@@ -796,6 +868,9 @@ pub fn stop_workers(app: &AppHandle, path: &Path) {
 /// Liga os workers marcados de um projeto (ao ficar online).
 pub fn start_workers(app: &AppHandle, view: &ProjectView) {
     for w in &view.workers {
+        if check_worker(view.kind, w).is_err() {
+            continue;
+        }
         // Fila ligada antes de existir a descoberta: descobre e liga depois.
         if w == "queue" && view.queues.is_empty() {
             let (app, view) = (app.clone(), view.clone());
@@ -829,6 +904,9 @@ pub async fn worker_set(app: AppHandle, path: PathBuf, worker: String, enabled: 
     if worker == "reverb" && enabled {
         return reverb_enable(&app, &path).await;
     }
+    if enabled {
+        check_worker(view_of(&app, &path)?.kind, &worker)?;
+    }
     // Primeira vez: descobre as filas do projeto antes de ligar.
     if worker == "queue" && enabled && view_of(&app, &path)?.queues.is_empty() {
         let found = discover_queues(&app, &view_of(&app, &path)?).await;
@@ -855,9 +933,12 @@ pub async fn worker_set(app: AppHandle, path: PathBuf, worker: String, enabled: 
 #[tauri::command]
 pub async fn worker_restart(app: AppHandle, path: PathBuf, worker: String) -> CmdResult<()> {
     let view = view_of(&app, &path)?;
+    check_worker(view.kind, &worker)?;
     if worker == "reverb" {
         crate::server::start_project_db(&app, &view).await?;
-        start_reverb(&app, &view).await
+        start_reverb(&app, &view).await?;
+        stop_reverb_if_offline(&app, &path);
+        Ok(())
     } else {
         start_worker(&app, &view, &worker)
     }
@@ -872,7 +953,10 @@ pub fn process_info(app: AppHandle, key: String) -> crate::server::DevInfo {
 /// Projeto tem Reverb instalado?
 #[tauri::command]
 pub fn has_reverb(path: PathBuf) -> bool {
-    reverb::is_installed(&path)
+    match compiled_kind(&path) {
+        Some(kind) => larafim_core::compiled::missing_reverb(&path, kind).is_none(),
+        None => reverb::is_installed(&path),
+    }
 }
 
 /// Instala o Reverb no projeto (a pessoa confirma antes): o mesmo que
@@ -1104,7 +1188,7 @@ pub struct ReverbPreview {
 pub fn reverb_preview(app: AppHandle, path: PathBuf) -> CmdResult<ReverbPreview> {
     let env = envfile::env_path(&path);
     let example = path.join(".env.example");
-    if !reverb::is_installed(&path) {
+    if !has_reverb(path.clone()) {
         return Ok(ReverbPreview { installed: false, port: 0, diff: Vec::new(), from_example: false, no_env: false });
     }
     let port = reverb_port_for(&app, &path)?;
@@ -1129,11 +1213,18 @@ async fn start_reverb(app: &AppHandle, view: &ProjectView) -> Result<(), String>
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::time::{Duration, sleep, timeout};
 
+    // Compila antes (no Rust leva minutos): a espera abaixo é só pelo servidor.
+    let wait = if view.kind.is_compiled() {
+        crate::compiled::check_build(app, view, "reverb").await?;
+        60
+    } else {
+        12
+    };
     let port = view.reverb_port.ok_or_else(|| t!("ligue o Reverb pelo painel do projeto para escolher a porta"))?;
     let key = worker_key(&view.path, "reverb");
     let dev = &app.state::<ServerState>().dev;
     start_worker(app, view, "reverb")?;
-    let ready = timeout(Duration::from_secs(12), async {
+    let ready = timeout(Duration::from_secs(wait), async {
         while dev.is_running(&key) {
             let probe = timeout(Duration::from_millis(300), async {
                 let mut socket = tokio::net::TcpStream::connect((reverb::HOST, port)).await?;
@@ -1162,6 +1253,14 @@ async fn start_reverb(app: &AppHandle, view: &ProjectView) -> Result<(), String>
     Err(t!("o Reverb encerrou antes de aceitar conexões. Confira o log do processo."))
 }
 
+/// Lê a situação de agora: o projeto pode ter sido desligado enquanto o
+/// Reverb compilava ou iniciava.
+fn stop_reverb_if_offline(app: &AppHandle, path: &Path) {
+    if !view_of(app, path).is_ok_and(|v| v.online) {
+        app.state::<ServerState>().dev.stop(&worker_key(path, "reverb"));
+    }
+}
+
 /// Liga o Reverb do projeto: escolhe a porta, ajusta o `.env` (com cópia),
 /// marca para ligar junto com o projeto e já inicia.
 async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
@@ -1172,10 +1271,11 @@ async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
 async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> Result<(), String> {
     let path = guard.path();
     let mut view = view_of(app, path)?;
-    if view.kind != ProjectKind::Laravel {
-        return Err(t!("workers só existem em projetos Laravel"));
+    check_worker(view.kind, "reverb")?;
+    if view.kind.is_compiled() && let Some(m) = larafim_core::compiled::missing_reverb(path, view.kind) {
+        return Err(t!("O Reverb é uma opção deste projeto. Acrescente em {file}: {line}", file = m.file, line = m.line));
     }
-    if !reverb::is_installed(path) {
+    if !has_reverb(path.to_path_buf()) {
         return Err(t!("o Reverb não está instalado neste projeto (php artisan install:broadcasting)"));
     }
     let port = reverb_port_for(app, path)?;
@@ -1205,14 +1305,13 @@ async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::Proje
     }
     // Com o projeto offline o Reverb só sobe para validar a configuração:
     // ele roda junto com o projeto, então desliga até o projeto ficar online.
-    if !view.online {
-        app.state::<ServerState>().dev.stop(&worker_key(path, "reverb"));
-    }
+    stop_reverb_if_offline(app, path);
     tracing::info!(path = %path.display(), port, "Reverb do projeto ligado");
     // Rotas novas: o gateway passa a repassar o WebSocket para a porta.
     crate::server::after_change(app, false);
     // A fila também publica eventos: precisa ler o BROADCAST_* novo.
     restart_queue_if_running(app, path)?;
+    restart_app_if_running(app, path).await;
     Ok(())
 }
 

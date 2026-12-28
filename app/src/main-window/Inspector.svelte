@@ -505,11 +505,11 @@
       {/if}
     {/if}
 
-    {#if imported && (usesPhp(project.kind) || project.has_node)}
+    {#if imported && (usesPhp(project.kind) || isCompiled(project.kind) || project.has_node)}
       <div class="section">
         <div class="section-title">
           <Glyph name="flash" size={14} />
-          {project.kind === "laravel" ? t("Ações rápidas do Laravel") : t("Ações rápidas")}
+          {project.kind === "laravel" || isCompiled(project.kind) ? t("Ações rápidas do Laravel") : t("Ações rápidas")}
         </div>
         <QuickActions {project} />
       </div>
@@ -675,9 +675,11 @@
       </Collapsible>
     {/if}
 
-    {#if imported && usesPhp(project.kind)}
+    {#if imported && (usesPhp(project.kind) || isCompiled(project.kind))}
       <Collapsible id="services" icon="server" title={t("Serviços")} summary={servicesSummary}>
         <DbPanel {project} />
+        <!-- E-mail e storage ainda não valem para o Laravel Go/Rust. -->
+        {#if usesPhp(project.kind)}
         <div class="field">
           <span>{t("E-mail")}</span>
           {#key mailKey}
@@ -710,7 +712,8 @@
             <Glyph name="openExternal" /> {t("Abrir painel do storage")}
           </button>
         {/if}
-        {#if project.kind === "laravel"}
+        {/if}
+        {#if project.kind === "laravel" || isCompiled(project.kind)}
           <div class="field">
             <span>Redis</span>
             {#key redisKey}
@@ -727,7 +730,7 @@
       </Collapsible>
     {/if}
 
-    {#if imported && project.kind === "laravel"}
+    {#if imported && (project.kind === "laravel" || isCompiled(project.kind))}
       <Collapsible id="workers" icon="apps" title={t("Workers")} summary={workersSummary}>
         <WorkersPanel {project} showTitle={false} />
       </Collapsible>

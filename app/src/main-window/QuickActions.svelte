@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { usesPhp } from "../lib/api";
+  import { isCompiled, usesPhp } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import Glyph, { type GlyphName } from "../lib/Glyph.svelte";
   import type { Project } from "../lib/projects";
@@ -16,8 +16,13 @@
     { tool: "artisan", command: "migrate", label: t("Migrar"), icon: "database" },
     { tool: "artisan", command: "migrate --seed", label: t("Migrar com seed"), icon: "database" },
     { tool: "artisan", command: "cache:clear", label: t("Limpar cache"), icon: "brush" },
-    { tool: "artisan", command: "optimize:clear", label: t("Limpar otimizações"), icon: "layers" },
+    // Laravel Go/Rust não tem esse comando.
+    ...(isCompiled(project.kind)
+      ? []
+      : [{ tool: "artisan", command: "optimize:clear", label: t("Limpar otimizações"), icon: "layers" } as Action]),
   ]);
+  // No Go e no Rust o comando vai para o próprio programa.
+  const prefix = $derived(project.kind === "laravel-go" ? "go run ." : project.kind === "laravel-rust" ? "cargo run --" : "php artisan");
   const composer = $derived<Action[]>([
     { tool: "composer", command: "install", label: "composer install", icon: "package" },
     { tool: "composer", command: "dump-autoload", label: "dump-autoload", icon: "refresh" },
@@ -94,7 +99,7 @@
   }
 
   function titleOf(tool: Tool, cmd: string) {
-    if (tool === "artisan") return `php artisan ${cmd}`;
+    if (tool === "artisan") return `${prefix} ${cmd}`;
     if (tool === "composer") return `composer ${cmd}`;
     if (tool === "node-install") return `${node?.manager ?? "npm"} install`;
     return `${node?.manager ?? "npm"} run ${cmd}`;
@@ -124,12 +129,12 @@
 {/snippet}
 
 <div class="actions">
-  {#if project.kind === "laravel"}
+  {#if project.kind === "laravel" || isCompiled(project.kind)}
     <div class="grid">
       {#each artisan as a (a.command)}{@render button(a)}{/each}
     </div>
     <form class="custom" onsubmit={(e) => (e.preventDefault(), run("artisan", custom))}>
-      <span class="prefix mono">php artisan</span>
+      <span class="prefix mono">{prefix}</span>
       <input class="input mono" bind:value={custom} placeholder={t("comando")} spellcheck="false" autocomplete="off" aria-label={t("Comando do artisan")} />
       <button class="btn" type="submit" disabled={!!running || !custom.trim()} title={t("Executar")}>
         {#if running === idOf("artisan", custom.trim())}<span class="spinner"></span>{:else}<Glyph name="play" />{/if}

@@ -5,6 +5,7 @@
 //! ícone da bandeja e recria a janela quando a pessoa pede.
 
 mod commands;
+mod compiled;
 mod diagnostics;
 mod mcp_bridge;
 mod mcp_settings;

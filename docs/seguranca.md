@@ -183,7 +183,9 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
 - A maioria dos programas é iniciada com argumentos separados, sem passar por um shell. Passam pelo
   `cmd.exe` só os processos supervisionados: o comando do Node do projeto, os workers, o Mailpit, o
   RustFS, o `composer create-project` e os geradores do **Novo projeto Node**. Fora o comando do Node, que é do próprio projeto, todos são
-  textos fixos montados pelo Larafim, com caminhos entre aspas. O nome do projeto no
+  textos fixos montados pelo Larafim, com caminhos entre aspas. Nos workers de projetos Laravel Rust, o nome do
+  programa vem do `cargo metadata` e só passa se for um nome de arquivo simples, sem `"`, `%` ou `!` no
+  caminho. O nome do projeto no
   `create-project` só aceita letras, números, `-` e `_`, e o pacote vem de uma lista fixa no código
   (`LARAVEL_KITS`). A nova tentativa automática e as etapas extras (Git, Pest, Boost) também são texto
   fixo e rodam na pasta que o próprio Larafim acabou de criar. O único valor de fora nelas é o branch
@@ -276,6 +278,8 @@ escolher a pasta dos executáveis do cliente de banco.
 | XSS nas páginas do gateway | `pages::tests::request_data_is_escaped` |
 | `Host` repassado só de domínios cadastrados | `proxy::tests::compiled_app_keeps_host_and_shows_compiling_page` |
 | `go.mod` e `Cargo.toml` de fora | `projects::tests::laravel_go_and_rust_reject_lookalikes` |
+| `cargo metadata` na linha de comando | `compiled::tests::hostile_metadata_never_reaches_the_command_line` |
+| Senha em `DATABASE_URL`/`REDIS_URL` | `compiled::tests::password_stays_inside_the_url`, `preview_never_shows_the_password` |
 | CA restrita ao domínio local | `tls::tests::ca_issues_only_inside_tld` |
 | Nomes de banco | `mariadb::tests::names_and_ini` |
 | Release adulterada no aviso de versão | `app_update::tests::refuses_tampered_release` |

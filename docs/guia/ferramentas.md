@@ -27,7 +27,8 @@ pronto para o VS Code.
 
 No painel de projetos Laravel: **fila** (`queue:work`), **agendador** (`schedule:work`) e **Reverb**
 (`reverb:start`). Rodam como processos gerenciados, com log ao vivo, reinício e
-volta automática quando o Larafim abre.
+volta automática quando o Larafim abre. Projetos [Laravel Go e Rust](laravel-go-e-rust.md#agendador-e-reverb)
+têm só o agendador e o Reverb: a fila já roda com o servidor.
 
 ### Reverb
 

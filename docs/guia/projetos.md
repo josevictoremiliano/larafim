@@ -54,6 +54,8 @@ Um clique roda o comando no projeto, com o PHP dele, sem abrir o terminal:
 - **Laravel:** **Migrar** (`migrate`), **Migrar com seed** (`migrate --seed`), **Limpar cache**
   (`cache:clear`) e **Limpar otimizações** (`optimize:clear`). As migrações ligam antes o banco do
   projeto, se for um banco do Larafim.
+- **Laravel Go e Rust:** os mesmos comandos, menos o `optimize:clear`, que eles não têm. O Larafim compila
+  o projeto antes ([detalhes](laravel-go-e-rust.md#migrações-e-outros-comandos)).
 - **`php artisan`:** campo para qualquer outro comando (`route:list`, `make:model Post -m`…). Enter
   executa. Comandos que ficam rodando (`serve`, `tinker`, `queue:work`, `reverb:start`…) são recusados:
   use o terminal do projeto ou os workers.

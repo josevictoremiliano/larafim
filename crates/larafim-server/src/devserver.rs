@@ -319,13 +319,20 @@ impl DevServers {
 }
 
 /// Job Object próprio de cada servidor.
-mod job {
+pub mod job {
     #[cfg(windows)]
     pub struct Job(windows_sys::Win32::Foundation::HANDLE);
 
     #[cfg(windows)]
     // SAFETY: o handle pode ser usado de qualquer thread.
     unsafe impl Send for Job {}
+
+    #[cfg(windows)]
+    impl Default for Job {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
 
     #[cfg(windows)]
     impl Job {
@@ -373,6 +380,7 @@ mod job {
     }
 
     #[cfg(not(windows))]
+    #[derive(Default)]
     pub struct Job;
     #[cfg(not(windows))]
     impl Job {

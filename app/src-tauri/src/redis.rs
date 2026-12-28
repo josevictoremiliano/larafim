@@ -355,6 +355,26 @@ pub(crate) async fn project_install_predis_locked(app: AppHandle, guard: &crate:
     Ok(())
 }
 
+/// Precisa do predis? Só o Laravel PHP: no Go e no Rust o cliente já vem junto.
+fn needs_predis(path: &std::path::Path) -> bool {
+    larafim_core::projects::compiled_kind(path).is_none() && !core_redis::has_predis(path)
+}
+
+/// Mudanças no `.env` para o tipo do projeto e, no Go/Rust, o banco do Redis dele.
+fn queue_changes(
+    store: &larafim_core::store::ProjectsFile, project: &larafim_core::ProjectConfig, port: u16,
+) -> Result<(Vec<envfile::EnvChange>, Option<u16>), String> {
+    if larafim_core::projects::compiled_kind(&project.path).is_none() {
+        return Ok((core_redis::env_changes(port), None));
+    }
+    let used: Vec<u16> = store.projects.iter()
+        .filter(|p| !larafim_core::store::same_path(&p.path, &project.path))
+        .filter_map(|p| p.redis_db).collect();
+    let db = project.redis_db.filter(|db| !used.contains(db)).or_else(|| larafim_core::compiled::pick_redis_db(&used))
+        .ok_or_else(|| t!("todos os bancos do Redis já estão reservados para outros projetos Laravel Go e Rust"))?;
+    Ok((larafim_core::compiled::redis_changes(port, db), Some(db)))
+}
+
 #[derive(Serialize)]
 pub struct QueueRedisPreview {
     configured: bool,
@@ -387,7 +407,7 @@ pub fn project_queue_redis_preview(app: AppHandle, path: std::path::PathBuf, con
     let store = state.projects.lock().unwrap();
     let project = store.find(&path).ok_or_else(|| t!("importe o projeto antes"))?;
     let changes = if connection == "redis" {
-        port.map(core_redis::env_changes).unwrap_or_default()
+        port.map(|port| queue_changes(&store, project, port)).transpose()?.map(|(changes, _)| changes).unwrap_or_default()
     } else {
         saved_env(project)?.as_ref().map(core_redis::restore_env).unwrap_or_default()
     };
@@ -400,10 +420,15 @@ pub fn project_queue_redis_preview(app: AppHandle, path: std::path::PathBuf, con
         line.before = line.before.as_ref().map(|_| "••••".into());
         line.after = line.after.as_ref().map(|_| "••••".into());
     }
+    for line in diff.iter_mut().filter(|d| d.key == "REDIS_URL") {
+        for v in [&mut line.before, &mut line.after].into_iter().flatten() {
+            *v = larafim_core::compiled::mask_url(v);
+        }
+    }
     Ok(QueueRedisPreview {
         configured: port.is_some(),
         diff,
-        needs_predis: port.is_some() && !core_redis::has_predis(&project.path),
+        needs_predis: port.is_some() && needs_predis(&project.path),
         has_snapshot: project.queue_redis_env.is_some(),
     })
 }
@@ -444,7 +469,7 @@ pub(crate) fn queue_effect(app: &AppHandle, path: &std::path::Path, connection: 
         None
     };
     let changes = if let Some(cfg) = &redis {
-        core_redis::env_changes(cfg.port)
+        queue_changes(&app.state::<AppState>().projects.lock().unwrap(), &project, cfg.port)?.0
     } else {
         saved_env(&project)?.as_ref().map(core_redis::restore_env).unwrap_or_default()
     };
@@ -459,7 +484,7 @@ pub(crate) fn queue_effect(app: &AppHandle, path: &std::path::Path, connection: 
     Ok(QueueEffect {
         project_hash: Sha256::digest(serde_json::to_vec(&project).map_err(|e| e.to_string())?).to_vec(),
         env_hash: Sha256::digest(text.as_bytes()).to_vec(),
-        needs_predis: redis.is_some() && !core_redis::has_predis(path),
+        needs_predis: redis.is_some() && needs_predis(path),
         redis,
         connection: connection.into(),
         env_keys: diff.into_iter().map(|line| line.key).collect(),
@@ -477,7 +502,7 @@ async fn change_queue_connection(
         if port.is_none() {
             return Err(t!("adicione o Redis em Configurações › Serviços"));
         }
-        if !core_redis::has_predis(&path) {
+        if needs_predis(&path) {
             return Err(t!("o projeto precisa do pacote predis/predis: rode composer require predis/predis"));
         }
         start_redis(&app).await?;
@@ -516,7 +541,8 @@ fn set_project_queue_connection(
     let mut saved = saved_env(&before)?;
     let env = envfile::env_path(path);
     if let Some(port) = port {
-        let changes = core_redis::env_changes(port);
+        let (changes, db) = queue_changes(store, &before, port)?;
+        store.projects[index].redis_db = db.or(before.redis_db);
         let text = env.is_file().then(|| envfile::read_project(path))
             .transpose().map_err(|e| e.to_string())?;
         if expected.is_some() && text.is_none() {

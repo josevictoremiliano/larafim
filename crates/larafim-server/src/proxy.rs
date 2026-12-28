@@ -233,7 +233,8 @@ mod tests {
 
         let begin = std::time::Instant::now();
         let page = send("GET", "api.offline".into()).await;
-        assert!(begin.elapsed().as_millis() < 1500, "espera longa: {:?}", begin.elapsed());
+        // Porta fechada: 1 s (duas famílias de endereço); sem o limite passaria de 4 s.
+        assert!(begin.elapsed().as_millis() < 3000, "espera longa: {:?}", begin.elapsed());
         assert!(page.starts_with("HTTP/1.1 503") && page.contains("location.reload"), "{page}");
         assert!(page.contains("&lt;script&gt;api"), "{page}");
         // Recarregar um POST faria o navegador perguntar se reenvia o formulário.

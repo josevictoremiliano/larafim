@@ -1,7 +1,7 @@
 //! Serviços (fase 6): MariaDB sob demanda, bancos por projeto, `.env`,
 //! backups e Adminer em `db.<domínio>`.
 
-use larafim_core::t;
+use larafim_core::{ProjectKind, compiled, t};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use larafim_core::envfile::{self, DiffLine, EnvChange};
+use larafim_core::projects::compiled_kind;
 use larafim_core::store::same_path;
 use larafim_runtimes::mariadb::{self, MariaEntry};
 use larafim_runtimes::{extras, http_client};
@@ -526,7 +527,54 @@ fn laravel_connection(project: &Path) -> &'static str {
     }
 }
 
-fn changes_for(app: &AppHandle, project: &Path, domain: &str, kind: &str, own: Option<&OwnDb>) -> Result<Vec<EnvChange>, String> {
+/// Laravel Go/Rust: o banco inteiro numa variável só, `DATABASE_URL`.
+fn compiled_changes(
+    app: &AppHandle, project_kind: ProjectKind, env: &str, domain: &str, kind: &str, own: Option<&OwnDb>,
+) -> Result<Vec<EnvChange>, String> {
+    let db = database_name(domain);
+    let local = |scheme: &str, user: &str, port: u16| compiled::database_url(scheme, user, "", "127.0.0.1", port, &db);
+    let url = match kind {
+        "postgres" => local("postgres", "postgres", crate::pg::pg_port(app)),
+        "mariadb" => local("mariadb", "root", app.state::<AppState>().config.lock().unwrap().db_port),
+        "mariadb-own" => local("mariadb", "root", own.ok_or_else(|| t!("escolha a versão e a porta do MariaDB próprio"))?.port),
+        // Já usa um arquivo SQLite: fica o que a pessoa escolheu.
+        "sqlite" if compiled::has_sqlite_url(env) => return Ok(Vec::new()),
+        "sqlite" => format!("sqlite:{}", compiled::sqlite_file(project_kind)),
+        k => {
+            let Some(id) = k.strip_prefix("external:") else { return Ok(Vec::new()) };
+            let c = crate::dbconn::find(app, id)?;
+            let scheme = if c.kind == "mysql" { "mysql" } else { "mariadb" };
+            compiled::database_url(scheme, &c.user, &crate::secret::unprotect(&c.password_protected)?, &c.host, c.port, &db)
+        }
+    };
+    Ok(vec![EnvChange::set("DATABASE_URL", &url)])
+}
+
+/// O que a pessoa precisa saber antes de aplicar num projeto Laravel Go/Rust.
+fn compiled_warnings(project: &Path, project_kind: ProjectKind, env: &str, kind: &str) -> Vec<String> {
+    let driver = match kind {
+        "postgres" | "sqlite" => kind,
+        _ => "mysql",
+    };
+    let mut out = Vec::new();
+    if let Some(m) = compiled::missing_driver(project, project_kind, driver) {
+        out.push(if project_kind == ProjectKind::LaravelGo {
+            t!("O projeto não tem o driver deste banco e não vai ligar sem ele. Acrescente {driver} em Drivers, em bootstrap/app.go, e rode go mod tidy.", driver = m.line)
+        } else {
+            t!("O projeto não tem o driver deste banco e não vai ligar sem ele. Acrescente em {file}: {line}", file = m.file, line = m.line)
+        });
+    }
+    for key in compiled::overriding_keys(env, project_kind) {
+        out.push(t!("O .env tem {key} preenchido: o projeto pode continuar usando outro banco.", key = key));
+    }
+    out
+}
+
+/// `env` é o texto atual do `.env` (ou do `.env.example`, que vira o `.env`).
+fn changes_for(app: &AppHandle, project: &Path, env: &str, domain: &str, kind: &str, own: Option<&OwnDb>) -> Result<Vec<EnvChange>, String> {
+    if let Some(project_kind) = compiled_kind(project) {
+        return compiled_changes(app, project_kind, env, domain, kind, own);
+    }
     if kind == "mariadb-own" {
         let own = own.ok_or_else(|| t!("escolha a versão e a porta do MariaDB próprio"))?;
         return Ok(vec![
@@ -609,6 +657,8 @@ pub struct DbPreview {
     from_example: bool,
     /// Não há .env nem .env.example: nada será escrito.
     no_env: bool,
+    /// O que impediria o projeto de usar o banco (driver que falta…).
+    warnings: Vec<String>,
 }
 
 #[tauri::command]
@@ -617,7 +667,12 @@ pub fn project_db_preview(app: AppHandle, path: PathBuf, kind: String, own: Opti
     let env = envfile::env_path(&path);
     let example = path.join(".env.example");
     let base = std::fs::read_to_string(&env).or_else(|_| std::fs::read_to_string(&example)).unwrap_or_default();
-    let (_, mut diff) = envfile::apply(&base, &changes_for(&app, &path, &cfg.domain, &kind, own.as_ref())?);
+    let (_, mut diff) = envfile::apply(&base, &changes_for(&app, &path, &base, &cfg.domain, &kind, own.as_ref())?);
+    for d in diff.iter_mut().filter(|d| d.key == "DATABASE_URL") {
+        for v in [&mut d.before, &mut d.after].into_iter().flatten() {
+            *v = compiled::mask_url(v);
+        }
+    }
     // A senha não aparece na tela.
     for d in diff.iter_mut().filter(|d| d.key == "DB_PASSWORD") {
         for v in [&mut d.before, &mut d.after].into_iter().flatten() {
@@ -632,6 +687,7 @@ pub fn project_db_preview(app: AppHandle, path: PathBuf, kind: String, own: Opti
             .then(|| database_name(&cfg.domain)),
         from_example: !env.exists() && example.exists(),
         no_env: !env.exists() && !example.exists(),
+        warnings: compiled_kind(&path).map(|k| compiled_warnings(&path, k, &base, &kind)).unwrap_or_default(),
     })
 }
 
@@ -678,12 +734,20 @@ pub(crate) async fn project_db_apply_locked(app: AppHandle, guard: &crate::proje
         }
         "postgres" => {
             crate::pg::client(&app).await?.create_database(&database_name(&cfg.domain)).await?;
-            crate::pg::enable_for_project(&app, &path).await;
+            // As extensões são do PHP.
+            if compiled_kind(&path).is_none() {
+                crate::pg::enable_for_project(&app, &path).await;
+            }
         }
         "sqlite" => {
-            let file = path.join("database").join("database.sqlite");
-            if !file.exists() {
-                std::fs::create_dir_all(path.join("database")).map_err(|e| e.to_string())?;
+            let file = match compiled_kind(&path) {
+                // Um arquivo escolhido pela pessoa continua valendo.
+                Some(_) if compiled::has_sqlite_url(&envfile::read_project(&path).map_err(|e| e.to_string())?) => None,
+                Some(k) => Some(path.join(compiled::sqlite_file(k))),
+                None => Some(path.join("database").join("database.sqlite")),
+            };
+            if let Some(file) = file.filter(|f| !f.exists()) {
+                std::fs::create_dir_all(file.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
                 std::fs::write(&file, b"").map_err(|e| e.to_string())?;
             }
         }
@@ -703,7 +767,8 @@ pub(crate) async fn project_db_apply_locked(app: AppHandle, guard: &crate::proje
             std::fs::copy(path.join(".env.example"), &env).map_err(|e| e.to_string())?;
         }
         if env.exists() {
-            envfile::write(&path, &changes_for(&app, &path, &cfg.domain, &kind, own.as_ref())?).map_err(|e| e.to_string())?;
+            let text = envfile::read_project(&path).map_err(|e| e.to_string())?;
+            envfile::write(&path, &changes_for(&app, &path, &text, &cfg.domain, &kind, own.as_ref())?).map_err(|e| e.to_string())?;
             crate::tools::env_changed(&app, &path);
         }
     }

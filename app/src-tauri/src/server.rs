@@ -129,7 +129,7 @@ fn build_routes(app: &AppHandle) -> Routes {
                 .then(|| dev.port_cell(&dev_key(&v.path)).unwrap_or_else(|| Arc::new(std::sync::Mutex::new(None)))),
         };
         // Reverb ligado: o WebSocket do navegador passa pelo gateway.
-        let ws = v.reverb_port.filter(|_| v.kind == ProjectKind::Laravel && v.workers.iter().any(|w| w == "reverb"));
+        let ws = v.reverb_port.filter(|_| (v.kind == ProjectKind::Laravel || v.kind.is_compiled()) && v.workers.iter().any(|w| w == "reverb"));
         let compiled = v.kind.is_compiled() && full_docker_port(&v).is_none();
         let site = Site { name: v.name.clone(), docroot: v.path.join(&v.docroot), php, php_missing, online: v.online, proxy, compiled, ws };
         // Aliases apontam para o mesmo site (mesmo PHP, proxy e Reverb).
