@@ -5,6 +5,7 @@ use larafim_core::t;
 use std::path::{Path, PathBuf};
 
 use larafim_runtimes::php::select::{Selection, select};
+use larafim_runtimes::toolchain::Tool;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -14,6 +15,15 @@ type CmdResult<T> = Result<T, String>;
 
 const SHIM_FILE: &str = "larafim-shim.exe";
 const TOOLS: [&str; 5] = ["php.exe", "composer.exe", "node.exe", "npm.exe", "npx.exe"];
+
+/// Atalhos do Go e da CLI do Laravel: (instalada pelo Larafim, nomes). Sem a
+/// ferramenta eles não existem, para não esconder a que a pessoa já tem.
+fn optional_tools(paths: &larafim_core::Paths) -> impl Iterator<Item = (bool, &'static str)> {
+    Tool::ALL.into_iter().flat_map(|tool| {
+        let installed = tool.installed(paths).is_some();
+        tool.shims().iter().map(move |name| (installed, *name))
+    })
+}
 
 /// Onde está o executável do atalho que vem com o Larafim.
 fn shim_source(app: &AppHandle) -> Option<PathBuf> {
@@ -42,21 +52,31 @@ pub fn ensure_shims(app: &AppHandle) -> Result<(), String> {
     install(app, &bin)
 }
 
-/// Copia o atalho como php.exe/composer.exe. `force` = mesmo se iguais.
+/// Tira um atalho do lugar. Em uso (um `php` rodando agora), troca o nome.
+fn clear(dest: &Path, tool: &str) -> CmdResult<()> {
+    if dest.is_file() && std::fs::remove_file(dest).is_err() {
+        let old = dest.with_extension("old");
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(dest, &old).map_err(|e| t!("{tool} está em uso: {e}", tool = tool, e = e))?;
+    }
+    Ok(())
+}
+
+/// Copia o atalho como php.exe, composer.exe…
 fn install(app: &AppHandle, bin: &Path) -> CmdResult<()> {
     let source = shim_source(app).ok_or_else(|| t!("o atalho (larafim-shim.exe) não foi encontrado junto do Larafim"))?;
     std::fs::create_dir_all(bin).map_err(|e| e.to_string())?;
-    for tool in TOOLS {
+    let optional: Vec<_> = optional_tools(&app.state::<AppState>().paths).collect();
+    for (_, tool) in optional.iter().filter(|(installed, _)| !installed) {
+        clear(&bin.join(tool), tool)?;
+    }
+    let wanted = optional.iter().filter(|(installed, _)| *installed).map(|(_, tool)| *tool);
+    for tool in TOOLS.into_iter().chain(wanted) {
         let dest = bin.join(tool);
         if dest.is_file() && same_file(&source, &dest) {
             continue;
         }
-        // Se estiver em uso (um `php` rodando agora), tenta trocar o nome antes.
-        if dest.is_file() && std::fs::remove_file(&dest).is_err() {
-            let old = dest.with_extension("old");
-            let _ = std::fs::remove_file(&old);
-            std::fs::rename(&dest, &old).map_err(|e| t!("{tool} está em uso: {e}", tool = tool, e = e))?;
-        }
+        clear(&dest, tool)?;
         std::fs::copy(&source, &dest).map_err(|e| t!("não foi possível criar {tool}: {e}", tool = tool, e = e))?;
     }
     tracing::info!(bin = %bin.display(), "atalhos php/composer instalados");
@@ -277,8 +297,8 @@ pub fn open_terminal(app: AppHandle, state: State<'_, AppState>, path: PathBuf) 
     result.map(|_| ()).map_err(|e| t!("não foi possível abrir o terminal: {e}", e = e))
 }
 
-/// Ao abrir o Larafim: se os atalhos já existem, atualiza para a versão
-/// que veio com este Larafim (sem perguntar; não mexe no PATH).
+/// Ao abrir o Larafim ou instalar/remover o Go e a CLI: se os atalhos já
+/// existem, atualiza (sem perguntar; não mexe no PATH).
 pub fn refresh_on_start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let bin = state.paths.bin_dir();

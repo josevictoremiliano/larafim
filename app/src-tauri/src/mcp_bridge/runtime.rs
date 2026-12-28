@@ -1,6 +1,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use tauri::{AppHandle, Manager};
-use crate::{AppState, node, php, terminal, tools};
+use larafim_runtimes::toolchain::{Installed, Tool};
+use crate::{AppState, node, php, terminal, toolchain, tools};
 use super::{NoArgs, ToolError, ToolResult};
 
 #[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
@@ -25,6 +26,9 @@ async fn php_list(app: AppHandle, _: NoArgs) -> ToolResult {
 }
 async fn node_list(app: AppHandle, _: NoArgs) -> ToolResult {
     super::output(node::node_overview(app.state::<AppState>(), app.state::<node::NodeState>(), Some(false)).await.map_err(err)?)
+}
+async fn toolchain_list(app: AppHandle, _: NoArgs) -> ToolResult {
+    super::output(toolchain::toolchain_overview(app, Some(false)).await.map_err(err)?)
 }
 async fn php_extensions(app: AppHandle, args: Version) -> ToolResult {
     super::output(php::php_extensions(app.state::<AppState>(), args.version).map_err(err)?)
@@ -86,6 +90,60 @@ async fn node_remove_preview(app: AppHandle, args: Version) -> ToolResult {
     let snapshot = node_snapshot(&app, &args.version);
     if snapshot.is_empty() { return Err(ToolError::new("not_found", larafim_core::t!("nenhuma versão instalada"))); }
     super::confirmations::preview(&app, "node_remove", &args.version, &node_removal_snapshot(&snapshot)?, serde_json::json!({ "versions": snapshot, "removes_files": true }))
+}
+/// O enum da instalação não descreve o próprio esquema: este é o da ferramenta MCP.
+#[derive(Clone, Copy, serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(crate = "larafim_mcp::schemars")]
+enum ToolId { Go, LaravelCli }
+impl From<ToolId> for Tool {
+    fn from(id: ToolId) -> Self { match id { ToolId::Go => Self::Go, ToolId::LaravelCli => Self::LaravelCli } }
+}
+#[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct ToolTarget { tool: ToolId }
+#[derive(serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct ConfirmTool { tool: ToolId, confirmation_token: String }
+#[derive(Clone, serde::Deserialize, larafim_mcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "larafim_mcp::schemars")]
+struct ToolInstall { tool: ToolId, #[serde(skip, default = "operation_id")] operation_id: Option<String> }
+#[derive(serde::Deserialize)]
+struct ToolDone { operation_id: Option<String>, ok: bool, version: Option<String>, error: Option<String>, code: Option<String> }
+
+fn tool_snapshot(tool: Tool, installed: Option<&Installed>) -> Result<serde_json::Value, ToolError> {
+    let i = installed.ok_or_else(|| ToolError::new("not_found", larafim_core::t!("nenhuma versão instalada")))?;
+    Ok(serde_json::json!({ "version": i, "directory": target_identity(&i.dir)?, "executable": target_identity(&tool.exe(&i.dir))? }))
+}
+async fn toolchain_remove_preview(app: AppHandle, args: ToolTarget) -> ToolResult {
+    let tool = Tool::from(args.tool);
+    let installed = tool.installed(&app.state::<AppState>().paths);
+    let snapshot = tool_snapshot(tool, installed.as_ref())?;
+    super::confirmations::preview(&app, "toolchain_remove", tool.id(), &snapshot, serde_json::json!({ "version": installed, "removes_files": true }))
+}
+async fn toolchain_remove(app: AppHandle, args: ConfirmTool) -> ToolResult {
+    let (tool, handle) = (Tool::from(args.tool), app.clone());
+    toolchain::remove_if(&app, tool, err, move |installed| {
+        let snapshot = tool_snapshot(tool, installed)?;
+        super::confirmations::consume(&handle, &args.confirmation_token, "toolchain_remove", tool.id(), &snapshot)
+    }).await?;
+    super::output(())
+}
+fn tool_target(a: &ToolInstall) -> String { format!("toolchain:{}", Tool::from(a.tool).id()) }
+fn tool_cancel(app: AppHandle, a: &ToolInstall) -> Result<(), ToolError> {
+    if a.operation_id.as_deref().is_some_and(|id| toolchain::cancel_tracked(&app.state::<toolchain::ToolchainState>(), a.tool.into(), id)) { Ok(()) }
+    else { Err(ToolError::new("not_running", "Instalação ainda não iniciada ou já concluída.")) }
+}
+async fn toolchain_install(app: AppHandle, a: ToolInstall) -> ToolResult {
+    let id = a.operation_id.clone().ok_or_else(|| ToolError::new("error", "Identificador indisponível."))?;
+    let match_id = id.clone();
+    let done: ToolDone = super::tasks::wait_for_event(&app, "toolchain:done", move |d: &ToolDone| d.operation_id.as_deref() == Some(&match_id),
+        async { toolchain::install_tracked(app.clone(), a.tool.into(), Some(id)).await.map_err(err) }).await?;
+    if done.ok { super::output(serde_json::json!({"version": done.version})) }
+    else { Err(ToolError::new(if done.code.as_deref() == Some("cancelled") { "cancelled" } else { "error" }, done.error.unwrap_or_else(|| "A instalação falhou.".into()))) }
 }
 async fn php_remove(app: AppHandle, args: ConfirmVersion) -> ToolResult {
     let mut confirmation_error = None;
@@ -186,6 +244,10 @@ pub(super) fn register(tools: &mut super::Tools) {
     tools.add("node_remove", "Remover Node", "Remove as versões após confirmação.", false, node_remove);
     tools.add_cancellable_task("php_install", "Instalar PHP", "Instala uma versão do PHP.", php_target, php_cancel, php_install);
     tools.add_cancellable_task("node_install", "Instalar Node", "Instala uma versão do Node.", node_target, node_cancel, node_install);
+    tools.add("toolchain_list", "Consultar Go, CLI do Laravel e Rust", "Lista o Go e a CLI do Laravel do Larafim e a situação do Rust e das ferramentas C++.", true, toolchain_list);
+    tools.add_cancellable_task("toolchain_install", "Instalar Go ou CLI do Laravel", "Instala ou atualiza o Go ou a CLI do Laravel. Projetos Laravel Go abertos reiniciam quando o Go muda de versão.", tool_target, tool_cancel, toolchain_install);
+    tools.add("toolchain_remove_preview", "Prévia da remoção do Go ou da CLI", "Mostra o que será removido.", true, toolchain_remove_preview);
+    tools.add("toolchain_remove", "Remover Go ou CLI do Laravel", "Remove a ferramenta após confirmação.", false, toolchain_remove);
     tools.add("php_list", "Listar PHP", "Lista versões de PHP e seu estado.", true, php_list);
     tools.add("node_list", "Listar Node", "Lista versões de Node e seu estado.", true, node_list);
     tools.add("php_extensions", "Listar extensões PHP", "Consulta extensões de uma versão instalada.", true, php_extensions);
@@ -256,6 +318,9 @@ mod install_tests {
         assert!(a.operation_id.is_some());
         assert_eq!(a.operation_id, a.clone().operation_id);
         assert!(serde_json::from_str::<PhpInstall>(r#"{"minor":"8.4","operation_id":"external"}"#).is_err());
+        assert!(serde_json::from_str::<ToolInstall>(r#"{"tool":"laravel-cli"}"#).unwrap().operation_id.is_some());
+        assert!(serde_json::from_str::<ToolInstall>(r#"{"tool":"go","operation_id":"external"}"#).is_err());
+        assert!(serde_json::from_str::<ToolInstall>(r#"{"tool":"../go"}"#).is_err());
         assert!(serde_json::from_str::<NodeInstall>(r#"{"major":"22","operation_id":"external"}"#).is_err());
     }
 }

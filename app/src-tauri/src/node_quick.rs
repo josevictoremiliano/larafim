@@ -93,12 +93,20 @@ pub(crate) async fn run(app: &AppHandle, view: &ProjectView, install: bool, scri
     let manager = nodeproject::manager(&dir);
     let (exe, args) = command_for(manager, &node, script.as_deref())?;
     // Scripts chamam `node`/`npx`: o Node do projeto e os atalhos vêm primeiro.
-    let env = [
-        ("PATH", format!("{};{};{}", node.dir.display(), paths.bin_dir().display(), std::env::var("PATH").unwrap_or_default())),
+    let mut path = format!("{};{}", paths.bin_dir().display(), std::env::var("PATH").unwrap_or_default());
+    let mut env = Vec::new();
+    // Scripts de um projeto Laravel Go podem chamar o `go`: vale o do Larafim.
+    if view.kind.is_compiled() {
+        for (key, value) in crate::toolchain::compiler(&paths, view.kind).map(|c| c.env).unwrap_or_default() {
+            if key == "PATH" { path = value } else { env.push((key, value)) }
+        }
+    }
+    env.extend([
+        ("PATH", format!("{};{path}", node.dir.display())),
         ("FORCE_COLOR", "0".to_string()),
         ("NO_UPDATE_NOTIFIER", "1".to_string()),
         ("npm_config_update_notifier", "false".to_string()),
-    ];
+    ]);
     let started = std::time::Instant::now();
     let (ok, output) = tauri::async_runtime::spawn_blocking(move || {
         let env: Vec<(&str, String)> = env.iter().map(|(k, v)| (*k, v.clone())).collect();

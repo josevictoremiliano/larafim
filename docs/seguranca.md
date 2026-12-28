@@ -38,16 +38,20 @@ Código: [`download.rs`](../crates/larafim-runtimes/src/download.rs),
 [`larafim-runtimes`](../crates/larafim-runtimes/src).
 
 - **Só fontes oficiais, só `https://`.** Todo download precisa começar num destes hosts:
-  `downloads.php.net`, `windows.php.net`, `nodejs.org`, `downloads.mariadb.org`, `github.com`,
+  `downloads.php.net`, `windows.php.net`, `nodejs.org`, `go.dev`, `downloads.mariadb.org`, `github.com`,
   `getcomposer.org`, `curl.se`, `xdebug.org`. Um catálogo adulterado não consegue apontar para outro
   servidor (nem com truques como `github.com@evil.com`).
 - **SHA-256 obrigatório.** O hash vem da fonte oficial (catálogo do PHP, `SHASUMS256.txt` do Node, API
-  da MariaDB, campo `digest` do GitHub) ou fica fixo no código (Adminer e Redis nativo). O arquivo é
+  do Go e da MariaDB, campo `digest` do GitHub) ou fica fixo no código (Adminer e Redis nativo). O arquivo é
   gravado como `.part` e só vira "pronto" depois de conferido. O pacote MSYS2 de
   `github.com/redis-windows/redis-windows` tem versão, URL e SHA-256 fixados no código.
 - **Versões viram nomes de pasta só se forem seguras.** Versões e tags lidas dos catálogos passam por
   `is_safe_component`: nada de `..`, `/`, `\`, `:`, nomes reservados do Windows ou caracteres
   estranhos. Isso importa porque reinstalar uma versão apaga a pasta antiga.
+- **Go e CLI do Laravel.** A versão só passa se tiver apenas números e pontos, e a URL é montada pelo
+  Larafim: do catálogo vem só o SHA-256. A CLI vem de `laravel/cli-releases`, o repositório que o
+  instalador oficial usa. Se o `go.mod` pedir um Go mais novo, quem baixa é o próprio Go, com a
+  verificação dele. Uma versão antiga sai do lugar inteira ou não sai, nunca apagada pela metade.
 - **Extração segura de zip.** Mesmo com o hash certo, o zip é tratado como hostil:
   - nenhum arquivo sai da pasta de destino (`../`, caminho absoluto, letra de unidade);
   - nada de `:` (fluxos alternativos do NTFS), nomes reservados (`CON`, `NUL`…), ponto ou espaço no
@@ -271,6 +275,7 @@ escolher a pasta dos executáveis do cliente de banco.
 | Domínios e sufixo | `hosts::tests::host_validation`, `config::tests::rejects_bad_tld` |
 | Só fontes oficiais | `download::tests::only_official_sources`, `refuses_before_connecting` |
 | Zips maliciosos | `archive::tests::refuses_path_traversal`, `refuses_symlinks`, `refuses_zip_bomb`, `refuses_too_many_entries`, `refuses_garbage` |
+| Catálogos do Go e da CLI do Laravel adulterados | `toolchain::tests::tampered_go_catalog_is_refused`, `cli_url_never_comes_from_the_answer` |
 | Catálogos adulterados | `mariadb::tests::tampered_catalog_is_ignored`, `php::catalog::tests::picks_nts_x64_sorted_and_rejects_unsafe_paths`, `postgres::tests::skips_without_digest`, `redis::tests::tampered_release_is_refused` |
 | Ações rápidas (artisan/composer) | `artisan::tests::hostile_commands_are_refused_or_stay_literal`, `composer_is_a_closed_list` |
 | Filas e WSL na linha de comando | `safety::tests::queue_names`, `wsl_distros`, `queues::tests::hostile_names_never_become_arguments`, `redis::tests::hostile_wsl_names_are_dropped`, `config::tests::redis_config_is_validated` |

@@ -1,5 +1,6 @@
 //! Atalho de linha de comando do Larafim. O mesmo executável é copiado
-//! como `php.exe`, `composer.exe`, `node.exe`, `npm.exe` e `npx.exe` para `%LOCALAPPDATA%\Larafim\bin`.
+//! como `php.exe`, `composer.exe`, `node.exe`, `npm.exe` e `npx.exe` para `%LOCALAPPDATA%\Larafim\bin`
+//! (e `go.exe`, `gofmt.exe` e `laravel.exe`, se instalados pelo Larafim).
 //! Ao rodar, olha a pasta atual, escolhe a versão do PHP certa e repassa
 //! tudo (argumentos, entrada/saída, código de saída) para o PHP real.
 //!
@@ -14,6 +15,7 @@ use std::process::{Command, ExitCode};
 
 use larafim_core::Paths;
 use larafim_runtimes::php::select::{Selection, select};
+use larafim_runtimes::toolchain::{Tool, go_env};
 
 /// A pasta do Larafim: se o atalho está em `<home>\bin`, é `<home>`;
 /// senão, a padrão (ou `LARAFIM_HOME`).
@@ -107,6 +109,38 @@ fn run_node(tool: &str, paths: &Paths, cwd: &Path) -> ExitCode {
     run(&node.node_exe(), args)
 }
 
+/// go / gofmt / laravel: a versão instalada pelo Larafim.
+fn run_toolchain(name: &str, paths: &Paths) -> ExitCode {
+    let tool = if name == "laravel" { Tool::LaravelCli } else { Tool::Go };
+    let Some(found) = tool.installed(paths) else {
+        return fail(&t!("{name} não está instalado. Instale em Larafim › Configurações › Go e Rust.", name = tool.label()));
+    };
+    if std::env::var_os("LARAFIM_SHIM_WHICH").is_some() {
+        println!("{}", serde_json::json!({ "version": found.version }));
+        return ExitCode::SUCCESS;
+    }
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    if tool == Tool::LaravelCli {
+        // A CLI chama php, composer e npm: os do Larafim vêm primeiro.
+        path = format!("{};{path}", paths.bin_dir().display());
+    }
+    let mut env = vec![("PATH", path.clone())];
+    if let Some(go) = Tool::Go.installed(paths) {
+        env = go_env(&go, &path).to_vec();
+    }
+    if tool == Tool::LaravelCli {
+        // Quem atualiza é o Larafim: o atualizador da CLI instalaria outra cópia e mudaria o PATH.
+        // Com isto ela acha que já tentou, e só avisa que há versão nova.
+        env.push(("LARAVEL_CLI_UPDATE_ATTEMPTED", "1".into()));
+    }
+    for (key, value) in env {
+        // SAFETY: programa de uma thread só; nada mais lê o ambiente agora.
+        unsafe { std::env::set_var(key, value) };
+    }
+    let exe = if name == "gofmt" { found.dir.join("bin").join("gofmt.exe") } else { tool.exe(&found.dir) };
+    run(&exe, std::env::args_os().skip(1).collect())
+}
+
 fn main() -> ExitCode {
     let tool = tool_name();
     let Some(paths) = larafim_paths() else {
@@ -121,6 +155,9 @@ fn main() -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
     if matches!(tool.as_str(), "node" | "npm" | "npx") {
         return run_node(&tool, &paths, &cwd);
+    }
+    if matches!(tool.as_str(), "go" | "gofmt" | "laravel") {
+        return run_toolchain(&tool, &paths);
     }
     let sel = select(&paths, &cwd);
 

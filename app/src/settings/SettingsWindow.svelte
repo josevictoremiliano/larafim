@@ -8,6 +8,7 @@
   import Toggle from "../lib/Toggle.svelte";
   import { projectsApi, type ProjectsOverview } from "../lib/projects";
   import NodeSection from "./NodeSection.svelte";
+  import ToolchainSection from "./ToolchainSection.svelte";
   import PhpSection from "./PhpSection.svelte";
   import ServicesSection from "./ServicesSection.svelte";
   import AboutSection from "./AboutSection.svelte";
@@ -25,6 +26,7 @@
     { id: "php", label: "PHP", icon: "code" },
     { id: "terminal", label: "Terminal", icon: "terminal" },
     { id: "node", label: "Node.js", icon: "package" },
+    { id: "toolchain", label: t("Go e Rust"), icon: "code" },
     { id: "services", label: t("Serviços"), icon: "database" },
     { id: "mcp", label: "MCP", icon: "apps" },
     { id: "diagnostics", label: t("Diagnóstico"), icon: "bug" },
@@ -35,7 +37,7 @@
     (window as { __LARAFIM_SECTION__?: string }).__LARAFIM_SECTION__ ??
     new URLSearchParams(location.search).get("section") ??
     "general";
-  let section = $state<SettingsSection>(["general", "folders", "network", "php", "terminal", "node", "services", "mcp", "diagnostics", "about"].includes(initial) ? (initial as SettingsSection) : "general");
+  let section = $state<SettingsSection>(["general", "folders", "network", "php", "terminal", "node", "toolchain", "services", "mcp", "diagnostics", "about"].includes(initial) ? (initial as SettingsSection) : "general");
   onEvent<SettingsSection>("settings:navigate", (s) => (section = s));
 
   // Versão nova do Larafim: bolinha no item "Sobre".
@@ -114,7 +116,7 @@
     </nav>
 
     <main>
-      {#if section !== "php" && section !== "terminal" && section !== "node" && section !== "services"}<h1>{current.label}</h1>{/if}
+      {#if section !== "php" && section !== "terminal" && section !== "node" && section !== "toolchain" && section !== "services"}<h1>{current.label}</h1>{/if}
 
       {#if app.error}
         <div class="infobar error"><Glyph name="info" /><span>{app.error}</span></div>
@@ -229,6 +231,8 @@
         <TerminalSection />
       {:else if section === "node"}
         <NodeSection />
+      {:else if section === "toolchain"}
+        <ToolchainSection />
       {:else if section === "services"}
         <ServicesSection />
       {:else if section === "mcp"}

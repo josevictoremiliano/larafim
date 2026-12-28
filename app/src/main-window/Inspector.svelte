@@ -494,6 +494,10 @@
                 <button class="btn" onclick={() => api.openSettings("node")}>
                   {serverError.suggest ? t("Instalar Node {v}", { v: serverError.suggest }) : t("Instalar Node.js")}
                 </button>
+              {:else if serverError.code === "no_toolchain"}
+                <button class="btn" onclick={() => api.openSettings("toolchain")}>
+                  {project.kind === "laravel-go" ? t("Instalar o Go") : t("Ver o que falta")}
+                </button>
               {:else if serverError.code === "no_php"}
                 <button class="btn" onclick={() => api.openSettings("php")}>
                   {serverError.suggest ? t("Instalar PHP {v}", { v: serverError.suggest }) : t("Instalar PHP")}

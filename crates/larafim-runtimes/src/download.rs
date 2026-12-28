@@ -14,6 +14,7 @@ pub const TRUSTED_HOSTS: &[&str] = &[
     "downloads.php.net",
     "windows.php.net",
     "nodejs.org",
+    "go.dev",
     "downloads.mariadb.org",
     "github.com",
     "getcomposer.org",

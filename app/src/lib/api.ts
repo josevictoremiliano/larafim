@@ -35,7 +35,7 @@ export interface AppInfo {
 
 export type ProjectKind = "laravel" | "php" | "node" | "laravel-go" | "laravel-rust";
 
-export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "mcp" | "diagnostics" | "about";
+export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "toolchain" | "services" | "mcp" | "diagnostics" | "about";
 
 /** `false` quando a interface roda num navegador comum (`npm run dev`). */
 export const inTauri = "__TAURI_INTERNALS__" in window;

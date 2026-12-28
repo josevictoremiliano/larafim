@@ -77,7 +77,7 @@ pub struct ServerStatus {
 /// Erro com código para a interface oferecer a ação certa.
 #[derive(Serialize, Debug)]
 pub struct ServerError {
-    /// "port_busy", "db_failed", "uac_denied", "hosts_failed", "no_php", "no_node", "no_command", "error"
+    /// "port_busy", "db_failed", "uac_denied", "hosts_failed", "no_php", "no_node", "no_toolchain", "no_command", "error"
     pub code: &'static str,
     pub message: String,
     owner: Option<PortOwner>,
@@ -715,15 +715,9 @@ fn start_dev(app: &AppHandle, v: &ProjectView) -> Result<(), ServerError> {
         .clone()
         .filter(|c| !c.trim().is_empty())
         .ok_or_else(|| ServerError::new("no_command", t!("Informe o comando do Node do projeto (ex.: npm run dev).")))?;
-    // O Larafim ainda não instala Go nem Rust: usa os do PATH.
-    if let Some(tool) = v.kind.toolchain()
-        && crate::node_create::which(tool).is_none()
-    {
-        let name = if v.kind == ProjectKind::LaravelGo { "Go" } else { "Rust" };
-        return Err(ServerError::new(
-            "no_toolchain",
-            t!("O {name} não foi encontrado no PATH. Instale-o e abra o Larafim de novo.", name = name),
-        ));
+    let compiler = crate::toolchain::compiler(&state.paths, v.kind);
+    if v.kind.is_compiled() && compiler.is_none() {
+        return Err(ServerError::new("no_toolchain", crate::toolchain::missing(v.kind)));
     }
     let sel = rnode::select(&state.paths, &v.path);
     let node_dir = match sel.node {
@@ -743,6 +737,11 @@ fn start_dev(app: &AppHandle, v: &ProjectView) -> Result<(), ServerError> {
     let url = project_url(&v.domain, &tld, http_port);
     // APP_URL: o plugin do Laravel para o Vite libera o domínio do projeto (CORS).
     let mut env = vec![("APP_URL".to_string(), url.clone()), ("LARAFIM_URL".to_string(), url)];
+    // O `npm run dev` chama `go`: o do Larafim entra logo depois do Node.
+    for (key, value) in compiler.map(|c| c.env).unwrap_or_default() {
+        let value = if key == "PATH" { format!("{};{value}", node_dir.display()) } else { value };
+        env.push((key.into(), value));
+    }
     let mut fixed_port = None;
     if v.kind.has_app_server() {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
@@ -792,6 +791,23 @@ pub async fn restart_dev(app: AppHandle, path: PathBuf) -> Result<(), ServerErro
     }
     start_dev(&app, &view)?;
     refresh(&app).await
+}
+
+/// Algum projeto deste tipo com o servidor rodando?
+pub fn any_running(app: &AppHandle, kind: ProjectKind) -> bool {
+    let dev = &app.state::<ServerState>().dev;
+    views(&app.state::<AppState>()).iter().any(|v| v.kind == kind && dev.is_running(&dev_key(&v.path)))
+}
+
+/// Reinicia os projetos deste tipo que estão rodando (o Go deles mudou de versão).
+pub async fn restart_kind(app: &AppHandle, kind: ProjectKind) {
+    for v in views(&app.state::<AppState>()).into_iter().filter(|v| v.kind == kind) {
+        if app.state::<ServerState>().dev.is_running(&dev_key(&v.path))
+            && let Err(e) = restart_dev(app.clone(), v.path.clone()).await
+        {
+            tracing::warn!(project = v.name, "servidor do projeto não reiniciou: {}", e.message);
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]

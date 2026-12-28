@@ -18,6 +18,8 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(600);
 
 struct Build {
     tool: PathBuf,
+    /// `GOROOT` e `PATH` do Go do Larafim.
+    env: Vec<(&'static str, String)>,
     args: Vec<String>,
     /// No Rust: o programa que o Cargo gera, a copiar para `exe`.
     produced: Option<PathBuf>,
@@ -60,12 +62,9 @@ pub fn forget(app: &AppHandle, project: &Path) {
 }
 
 fn plan(app: &AppHandle, view: &ProjectView, role: &str) -> Result<Build, String> {
-    let name = if view.kind == ProjectKind::LaravelGo { "Go" } else { "Rust" };
-    let tool = view
-        .kind
-        .toolchain()
-        .and_then(crate::node_create::which)
-        .ok_or_else(|| t!("O {name} não foi encontrado no PATH. Instale-o e abra o Larafim de novo.", name = name))?;
+    let crate::toolchain::Compiler { exe: tool, mut env } =
+        crate::toolchain::compiler(&app.state::<AppState>().paths, view.kind).ok_or_else(|| crate::toolchain::missing(view.kind))?;
+    env.push(("NO_COLOR", "1".into()));
     let dir = dir_for(app, &view.path);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     clean(&dir, role);
@@ -85,17 +84,18 @@ fn plan(app: &AppHandle, view: &ProjectView, role: &str) -> Result<Build, String
     if ![&tool, &exe].into_iter().all(|p| compiled::is_cmd_path(p)) {
         return Err(t!("caminho com caracteres não aceitos: {a}", a = exe.display()));
     }
-    Ok(Build { tool, args, produced, exe })
+    Ok(Build { tool, env, args, produced, exe })
 }
 
-/// Linha de comando de um worker: compila, copia e roda. A compilação faz
-/// parte do processo gerenciado, então aparece na saída dele e para junto.
-pub fn worker_command(app: &AppHandle, view: &ProjectView, role: &str, args: &str) -> Result<String, String> {
+/// Linha de comando e ambiente de um worker: compila, copia e roda. A compilação
+/// faz parte do processo gerenciado, então aparece na saída dele e para junto.
+pub fn worker_command(app: &AppHandle, view: &ProjectView, role: &str, args: &str) -> Result<(String, Vec<(String, String)>), String> {
     let b = plan(app, view, role)?;
     let quoted = |p: &Path| format!("\"{}\"", p.display());
     let build = if b.produced.is_some() { "build".to_string() } else { format!("build -o {} .", quoted(&b.exe)) };
     let copy = b.produced.map(|p| format!(" && copy /Y {} {} >nul", quoted(&p), quoted(&b.exe))).unwrap_or_default();
-    Ok(format!("{} {build}{copy} && {} {args}", quoted(&b.tool), quoted(&b.exe)))
+    let env = b.env.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    Ok((format!("{} {build}{copy} && {} {args}", quoted(&b.tool), quoted(&b.exe)), env))
 }
 
 fn text_of(c: &Captured) -> String {
@@ -117,7 +117,7 @@ fn is_locked(output: &str) -> bool {
 
 fn build(b: &Build, cwd: &Path) -> Result<(), String> {
     for attempt in 0.. {
-        let out = run_tree(&b.tool, &b.args, cwd, &[("NO_COLOR", "1".into())], BUILD_TIMEOUT);
+        let out = run_tree(&b.tool, &b.args, cwd, &b.env, BUILD_TIMEOUT);
         let text = text_of(&out);
         let copied = match (&b.produced, out.ok) {
             (Some(from), true) => std::fs::copy(from, &b.exe).map(|_| ()).map_err(|e| e.to_string()),
@@ -156,7 +156,7 @@ pub async fn run(app: &AppHandle, path: &Path, args: Vec<String>) -> Result<(boo
         if let Err(e) = build(&b, &view.path) {
             return Ok((false, e));
         }
-        let out = run_tree(&b.exe, &args, &view.path, &[("NO_COLOR", "1".into())], RUN_TIMEOUT);
+        let out = run_tree(&b.exe, &args, &view.path, &b.env, RUN_TIMEOUT);
         let _ = std::fs::remove_file(&b.exe);
         let mut text = text_of(&out);
         if out.timed_out {

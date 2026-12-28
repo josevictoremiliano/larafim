@@ -5,13 +5,21 @@ os outros. As duas versões do Laravel ainda estão em beta.
 
 ## O que precisa estar instalado
 
-O Larafim ainda não instala essas ferramentas nem cria esses projetos. Antes de ligar, tenha no PATH:
+Em *Configurações › Go e Rust*:
 
-- **Laravel Go:** o Go pedido no `go.mod`;
-- **Laravel Rust:** o Rust pedido no `Cargo.toml` (no Windows, com as ferramentas C++ da Microsoft).
+- **Laravel Go:** clique em **Instalar** no Go. O projeto já pode ser ligado em seguida, sem reabrir o
+  Larafim. Se você já tem o Go no PATH, não precisa: o Larafim usa o seu, até instalar o dele.
+- **Laravel Rust:** o Larafim só confere. Instale o Rust pelo [rustup](https://rustup.rs) e, no Windows,
+  também as ferramentas C++ da Microsoft. Depois, feche o Larafim pela bandeja e abra de novo.
+- **Laravel CLI** (opcional): o comando `laravel`, que roda os comandos do projeto no
+  [terminal](terminal.md#go-e-cli-do-laravel).
 
-Se faltar, o Larafim avisa ao ligar o projeto. Depois de instalar, feche o Larafim pela bandeja e abra
-de novo, para ele enxergar o PATH novo. O Node vem do próprio Larafim, como nos outros projetos.
+O Larafim guarda uma versão só do Go, a estável mais nova, porque ela compila projetos antigos. Se o
+`go.mod` pedir uma versão maior, o próprio Go a baixa. **Atualizar** o Go reinicia os projetos Laravel Go
+que estiverem ligados. Para remover, desligue-os antes.
+
+O Node vem do próprio Larafim, como nos outros projetos. O Larafim ainda não cria projetos Laravel Go e
+Rust: importe a pasta de um que já existe.
 
 ## Ligar o projeto
 
@@ -88,6 +96,10 @@ mudanças no código: desligue e ligue o worker para usar a versão nova.
 
 Cada projeto Rust guarda a própria compilação na pasta `target`, que passa fácil de 1 GB. `cargo clean`
 libera o espaço, e a compilação seguinte volta a ser completa.
+
+O Go guarda as dependências em `%USERPROFILE%\go` e as compilações em `%LOCALAPPDATA%\go-build`, como em
+qualquer instalação dele. Remover o Go do Larafim não apaga essas pastas. Para limpá-las antes, use
+`go clean -modcache` e `go clean -cache`.
 
 As cópias usadas pelo agendador, pelo Reverb e pelos comandos ficam em `data\compilados`, na pasta de
 dados do Larafim, e saem quando o projeto é removido dele.

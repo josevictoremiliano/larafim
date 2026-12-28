@@ -18,9 +18,9 @@ sem necessidade, e na bandeja o app ocupa cerca de 10 MB.
 │  └─ src-tauri/            núcleo do app: janelas, bandeja, comandos chamados pela interface
 ├─ crates/
 │  ├─ larafim-core/        caminhos, config.toml, projects.toml, detecção de projetos, .env, i18n, checagens de segurança
-│  ├─ larafim-runtimes/    catálogos e instalação: PHP, Node, MariaDB, PostgreSQL, Mailpit, RustFS, Xdebug, Composer, Adminer
+│  ├─ larafim-runtimes/    catálogos e instalação: PHP, Node, Go, CLI do Laravel, MariaDB, PostgreSQL, Mailpit, RustFS, Xdebug, Composer, Adminer
 │  ├─ larafim-server/      gateway HTTP/HTTPS, FastCGI, pools de php-cgi, proxy do Node, hosts, portas, processos
-│  └─ larafim-shim/        atalhos de terminal (php.exe, composer.exe, node.exe, npm.exe, npx.exe)
+│  └─ larafim-shim/        atalhos de terminal (php.exe, composer.exe, node.exe, npm.exe, npx.exe, go.exe, laravel.exe)
 ├─ locales/                 textos traduzidos (um JSON por idioma)
 ├─ scripts/i18n.mjs         ferramentas de tradução
 └─ docs/                    esta documentação
@@ -56,7 +56,7 @@ Fechar todas as janelas não encerra o app: ele continua na bandeja (opção *ma
 %LOCALAPPDATA%\Larafim\          (ou LARAFIM_HOME)
 ├─ config.toml                    preferências (senhas só cifradas com DPAPI)
 ├─ projects.toml                  projetos importados
-├─ runtimes\php\<versão>\  node\  mariadb\  postgres\  rustfs\  mailpit\  composer\  adminer\
+├─ runtimes\php\<versão>\  node\  go\  laravel-cli\  mariadb\  postgres\  rustfs\  mailpit\  composer\  adminer\
 ├─ data\mariadb\<linha>\  mariadb-projetos\  postgres-<major>\  s3\  mailpit\  ca\
 ├─ backups\<projeto>\
 ├─ downloads\                     zips temporários

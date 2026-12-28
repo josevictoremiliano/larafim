@@ -831,13 +831,14 @@ pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result
         // Para antes: o programa aberto não deixa apagar o arquivo antigo.
         dev.stop(&key);
         let args = args.trim_start_matches("artisan ");
+        let (command, env) = crate::compiled::worker_command(app, view, worker, args)?;
         return dev
             .start(DevSpec {
                 key,
                 cwd: view.path.clone(),
-                command: crate::compiled::worker_command(app, view, worker, args)?,
+                command,
                 node_dir: app.state::<AppState>().paths.bin_dir(),
-                env: vec![("NO_COLOR".into(), "1".into())],
+                env,
                 fixed_port: None,
             })
             .map_err(|e| e.to_string());

@@ -36,6 +36,20 @@ silêncio. **Testar uma pasta** (em *Configurações › Terminal*) mostra qual 
 
 Para o Node, a lógica é a mesma, com `.nvmrc`, `.node-version` e `engines.node`.
 
+## Go e CLI do Laravel
+
+Os atalhos `go`, `gofmt` e `laravel` só existem se você instalar o Go ou a CLI do Laravel em
+*Configurações › Go e Rust*, e saem quando você os remove. Eles vêm antes de outros iguais no `PATH` do
+seu usuário, como o `laravel` do Herd ou do Composer.
+
+Um Go instalado pelo `.msi` oficial costuma ficar no `PATH` do sistema, que o Windows procura primeiro:
+num terminal comum, é ele que responde. Os projetos ligados no Larafim e o terminal aberto pelo painel do
+projeto usam sempre o Go do Larafim.
+
+As versões novas da CLI vêm pelo Larafim, que não deixa a CLI se atualizar sozinha: ela instalaria outra
+cópia e mudaria o seu `PATH`. Se o `laravel new` disser que não conseguiu se atualizar
+(*couldn't be updated*), use **Atualizar** em *Configurações › Go e Rust*.
+
 ## Terminal do projeto
 
 O botão de terminal no painel do projeto abre o Windows Terminal (ou o `cmd`) já na pasta do projeto,

@@ -27,7 +27,7 @@ Quando uma ferramenta pedir uma prévia, revise o efeito antes de aplicar usando
 - Para configurar Redis nas filas, use `project_queue_redis_preview` e confirme com `project_queue_connection`, usando a mesma conexão e o mesmo projeto. Ao desvincular, o Larafim restaura os valores salvos quando houver uma cópia.
 - Para remover uma versão de MariaDB ou PostgreSQL ou desvincular o Redis global, use `service_remove_preview` e confirme com `service_remove`. Os dados permanecem.
 - Para esvaziar um log, use `log_clear_preview` e confirme com `log_clear`. Se o arquivo tiver mudado, gere uma nova prévia.
-- Para remover PHP ou Node, alterar o Xdebug ou editar o PATH do usuário, gere a prévia da operação e confirme com o token. A remoção de PHP inclui o `php.ini` das versões selecionadas.
+- Para remover PHP, Node, o Go ou a CLI do Laravel, alterar o Xdebug ou editar o PATH do usuário, gere a prévia da operação e confirme com o token. A remoção de PHP inclui o `php.ini` das versões selecionadas.
 - Para atualizar, use `app_update_check` e `app_update_install_preview`. A prévia mostra a versão e as tarefas em execução. Depois de confirmar, `app_update_install` inicia a atualização e avisa que o aplicativo vai reiniciar. Reconecte o cliente depois que o Larafim reabrir.
 
 A integração está em desenvolvimento. Para ações que ainda não aparecem em **Funções disponíveis**, use a interface.
