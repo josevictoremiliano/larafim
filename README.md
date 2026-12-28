@@ -36,6 +36,8 @@ Laragon:
   servidor de desenvolvimento do Node.
 - **Serviços sob demanda.** MariaDB, PostgreSQL, Mailpit (caixa de e-mails local), storage S3
   (RustFS) e Adminer. Ficam desligados e só sobem quando um projeto precisa.
+- **Laravel Go e Laravel Rust** (em beta). Cria e abre projetos das duas versões, com banco, Redis e
+  comandos no painel, e instala o Go para você.
 - **`.env` sem medo.** Ao ligar um serviço num projeto, o Larafim mostra o que vai mudar no `.env`,
   guarda uma cópia e permite desfazer.
 - **Terminal certo.** `php` e `composer` usam, em qualquer terminal, a versão do projeto da pasta
