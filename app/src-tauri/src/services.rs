@@ -532,7 +532,7 @@ fn compiled_changes(
     app: &AppHandle, project_kind: ProjectKind, env: &str, domain: &str, kind: &str, own: Option<&OwnDb>,
 ) -> Result<Vec<EnvChange>, String> {
     let db = database_name(domain);
-    let local = |scheme: &str, user: &str, port: u16| compiled::database_url(scheme, user, "", "127.0.0.1", port, &db);
+    let local = |scheme: &str, user: &str, port: u16| compiled::database_url(scheme, user, None, "127.0.0.1", port, &db);
     let url = match kind {
         "postgres" => local("postgres", "postgres", crate::pg::pg_port(app)),
         "mariadb" => local("mariadb", "root", app.state::<AppState>().config.lock().unwrap().db_port),
@@ -544,7 +544,7 @@ fn compiled_changes(
             let Some(id) = k.strip_prefix("external:") else { return Ok(Vec::new()) };
             let c = crate::dbconn::find(app, id)?;
             let scheme = if c.kind == "mysql" { "mysql" } else { "mariadb" };
-            compiled::database_url(scheme, &c.user, &crate::secret::unprotect(&c.password_protected)?, &c.host, c.port, &db)
+            compiled::database_url(scheme, &c.user, Some(&crate::secret::unprotect(&c.password_protected)?), &c.host, c.port, &db)
         }
     };
     Ok(vec![EnvChange::set("DATABASE_URL", &url)])

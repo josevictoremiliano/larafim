@@ -33,9 +33,9 @@ fn encode(s: &str) -> String {
     out
 }
 
-/// `postgres://usuario:senha@host:porta/banco`
-pub fn database_url(scheme: &str, user: &str, password: &str, host: &str, port: u16, database: &str) -> String {
-    let password = if password.is_empty() { String::new() } else { format!(":{}", encode(password)) };
+/// `postgres://usuario:senha@host:porta/banco`. Sem senha (`None` ou vazia), só o usuário.
+pub fn database_url(scheme: &str, user: &str, password: Option<&str>, host: &str, port: u16, database: &str) -> String {
+    let password = password.filter(|p| !p.is_empty()).map(|p| format!(":{}", encode(p))).unwrap_or_default();
     let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
     format!("{scheme}://{}{password}@{host}:{port}/{}", encode(user), encode(database))
 }
@@ -192,14 +192,19 @@ mod tests {
 
     #[test]
     fn builds_urls() {
-        assert_eq!(database_url("postgres", "postgres", "", "127.0.0.1", 5432, "loja"), "postgres://postgres@127.0.0.1:5432/loja");
-        assert_eq!(database_url("mysql", "root", "a@b:c/d%", "::1", 3306, "loja"), "mysql://root:a%40b%3Ac%2Fd%25@[::1]:3306/loja");
+        assert_eq!(database_url("postgres", "postgres", None, "127.0.0.1", 5432, "loja"), "postgres://postgres@127.0.0.1:5432/loja");
+        assert_eq!(database_url("mysql", "root", None, "::1", 3306, "loja"), "mysql://root@[::1]:3306/loja");
+        assert_eq!(encode("a@b:c/d%"), "a%40b%3Ac%2Fd%25");
     }
 
     #[test]
     fn password_stays_inside_the_url() {
-        let url = database_url("mysql", "r@x", "p'\"\r\nEVIL=1 ${HOME}#", "db.local", 3306, "loja");
-        assert!(!url.contains(['\r', '\n', '\'', '"', '$', '#', ' ']), "{url}");
+        // Todos os caracteres ASCII, inclusive aspas, `$`, `#` e quebras de linha.
+        let password: String = (0u8..128).map(char::from).collect();
+        let url = database_url("mysql", "r@x", Some(&password), "db.local", 3306, "loja");
+        assert!(!url.contains(|c: char| c.is_ascii_control() || "'\"$#{}=` ".contains(c)));
+        // Os separadores são só os da própria URL.
+        assert_eq!((url.matches('@').count(), url.matches('/').count(), url.matches(':').count()), (1, 3, 3));
         let changes = [EnvChange::set("DATABASE_URL", &url)];
         validate(&changes).unwrap();
         let (text, _) = apply("", &changes);
