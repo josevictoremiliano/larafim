@@ -19,11 +19,39 @@ async fn connect(port: u16) -> std::io::Result<TcpStream> {
     }
 }
 
-pub async fn forward(mut req: Request<Incoming>, port: u16, original_host: &str, https: bool) -> Response<Body> {
+/// Laravel Go/Rust: sempre em 127.0.0.1 (`SERVER_HOST`). O Windows insiste uns
+/// 2 s numa porta fechada; no próprio PC a conexão boa é imediata, então o
+/// limite curto deixa a página de espera aparecer logo.
+pub(crate) async fn connect_compiled(port: u16) -> std::io::Result<TcpStream> {
+    match tokio::time::timeout(std::time::Duration::from_millis(500), TcpStream::connect(("127.0.0.1", port))).await {
+        Ok(result) => result,
+        Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// Para quem o gateway repassa a requisição.
+#[derive(Debug, Clone, Copy)]
+pub enum Upstream<'a> {
+    /// Vite, Next, Mailpit…: recebem `Host: localhost:<porta>`.
+    Dev,
+    /// Laravel Go/Rust (nome do projeto): recebe o `Host` do navegador, porque
+    /// monta links e redirecionamentos com ele e ignora `X-Forwarded-Host`.
+    Compiled(&'a str),
+}
+
+pub async fn forward(mut req: Request<Incoming>, port: u16, original_host: &str, https: bool, to: Upstream<'_>) -> Response<Body> {
     let client_upgrade = req.headers().contains_key(UPGRADE).then(|| hyper::upgrade::on(&mut req));
 
-    let stream = match connect(port).await {
+    let stream = match to {
+        Upstream::Dev => connect(port).await,
+        Upstream::Compiled(_) => connect_compiled(port).await,
+    };
+    let stream = match stream {
         Ok(s) => s,
+        // Porta fechada = recompilando depois de salvar (ou com erro de compilação).
+        Err(_) if let Upstream::Compiled(name) = to => {
+            return html(StatusCode::SERVICE_UNAVAILABLE, pages::compiling(name, req.method().is_safe()));
+        }
         Err(e) => return html(StatusCode::BAD_GATEWAY, pages::proxy_error(port, &e.to_string())),
     };
     let (mut sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(stream)).await {
@@ -37,11 +65,18 @@ pub async fn forward(mut req: Request<Incoming>, port: u16, original_host: &str,
     // Servidores como o Vite recusam domínios desconhecidos: para eles a
     // requisição vem de "localhost". O domínio original vai em X-Forwarded-Host.
     let headers = req.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(original_host) {
+    // O Laravel Go/Rust que confia no proxy usa este valor nos links: vai com a porta.
+    let forwarded_host = match (to, headers.get(HOST)) {
+        (Upstream::Compiled(_), Some(host)) => Ok(host.clone()),
+        _ => HeaderValue::from_str(original_host),
+    };
+    if let Ok(v) = forwarded_host {
         headers.insert("x-forwarded-host", v);
     }
     headers.insert("x-forwarded-proto", HeaderValue::from_static(if https { "https" } else { "http" }));
-    if let Ok(v) = HeaderValue::from_str(&format!("localhost:{port}")) {
+    if matches!(to, Upstream::Dev)
+        && let Ok(v) = HeaderValue::from_str(&format!("localhost:{port}"))
+    {
         headers.insert(HOST, v);
     }
 
@@ -133,7 +168,7 @@ mod tests {
         let cell = Arc::new(Mutex::new(None));
         routes.write().unwrap().sites.insert(
             "app.offline".into(),
-            Site { name: "app".into(), docroot: ".".into(), php: None, php_missing: false, online: true, proxy: Some(cell.clone()), ws: None },
+            Site { name: "app".into(), docroot: ".".into(), php: None, php_missing: false, online: true, proxy: Some(cell.clone()), compiled: false, ws: None },
         );
         let gw_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let gw = Gateway::start(gw_port, routes, Pools::new(PoolSettings::default())).await.unwrap();
@@ -165,6 +200,54 @@ mod tests {
         gw.stop();
     }
 
+    /// Laravel Go/Rust: o app recebe o domínio e a porta que o navegador usou, e
+    /// com a porta fechada (recompilando) aparece a página de espera.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn compiled_app_keeps_host_and_shows_compiling_page() {
+        let dev_port = fake_dev_server().await;
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let cell = Arc::new(Mutex::new(Some(closed)));
+        let routes = Arc::new(RwLock::new(Routes::default()));
+        routes.write().unwrap().sites.insert(
+            "api.offline".into(),
+            Site {
+                name: "<script>api".into(),
+                docroot: ".".into(),
+                php: None,
+                php_missing: false,
+                online: true,
+                proxy: Some(cell.clone()),
+                compiled: true,
+                ws: None,
+            },
+        );
+        let gw_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let gw = Gateway::start(gw_port, routes, Pools::new(PoolSettings::default())).await.unwrap();
+        let send = |method: &'static str, host: String| async move {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", gw_port)).await.unwrap();
+            s.write_all(format!("{method} / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            out
+        };
+
+        let begin = std::time::Instant::now();
+        let page = send("GET", "api.offline".into()).await;
+        assert!(begin.elapsed().as_millis() < 1500, "espera longa: {:?}", begin.elapsed());
+        assert!(page.starts_with("HTTP/1.1 503") && page.contains("location.reload"), "{page}");
+        assert!(page.contains("&lt;script&gt;api"), "{page}");
+        // Recarregar um POST faria o navegador perguntar se reenvia o formulário.
+        assert!(!send("POST", "api.offline".into()).await.contains("location.reload"));
+
+        *cell.lock().unwrap() = Some(dev_port);
+        let host = format!("api.offline:{gw_port}");
+        let r = send("GET", host.clone()).await;
+        assert!(r.contains(&format!("dev ok|host: {host}|x-forwarded-host: {host}")), "{r}");
+        // Domínio que não é de projeto nenhum nunca chega ao app.
+        assert!(send("GET", "evil.example".into()).await.starts_with("HTTP/1.1 404"));
+        gw.stop();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn reverb_socket_goes_to_its_port_only() {
         let reverb_port = fake_dev_server().await;
@@ -179,6 +262,7 @@ mod tests {
                 php_missing: false,
                 online: true,
                 proxy: None,
+                compiled: false,
                 ws: Some(reverb_port),
             },
         );

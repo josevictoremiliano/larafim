@@ -180,6 +180,7 @@ async fn start_s3_inner(app: &AppHandle, supplied_secret: Option<&str>) -> Resul
                 ("RUSTFS_ACCESS_KEY".into(), S3_ACCESS.into()),
                 ("RUSTFS_SECRET_KEY".into(), match supplied_secret { Some(value) => value.to_string(), None => secret(app)? }),
             ],
+            fixed_port: None,
         })
         .map_err(|e| e.to_string())?;
     let started = Instant::now();

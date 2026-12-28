@@ -7,6 +7,7 @@
 | [Instalação](guia/instalacao.md) | Baixar, conferir o download, instalar, atualizar e desinstalar |
 | [Primeiros passos](guia/primeiros-passos.md) | Do zero ao primeiro projeto no navegador |
 | [Projetos](guia/projetos.md) | Pastas, detecção, importação, domínios, ligar e desligar |
+| [Laravel Go e Rust](guia/laravel-go-e-rust.md) | Requisitos, porta, página "Compilando…" e o que ainda não é gerenciado |
 | [PHP e Node](guia/php-e-node.md) | Versões, extensões, `php.ini`, Composer, Node por projeto |
 | [Serviços e bancos](guia/servicos.md) | MariaDB, PostgreSQL, bancos que você já tem, Mailpit, S3, Adminer, `.env` |
 | [Ferramentas](guia/ferramentas.md) | Logs, Xdebug, workers do Laravel, novo projeto Laravel, painel da bandeja |

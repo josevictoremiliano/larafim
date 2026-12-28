@@ -1,6 +1,6 @@
 // Projetos: cadastro (importar, editar, remover, ignorar) e dados de exemplo.
 import { invoke } from "@tauri-apps/api/core";
-import { inTauri, mockConfig, mockEmit, type ProjectKind } from "./api";
+import { inTauri, mockConfig, mockEmit, usesPhp, type ProjectKind } from "./api";
 import type { DiffLine } from "./services";
 
 export type ProjectStatus = "new" | "imported" | "missing";
@@ -148,11 +148,11 @@ const sample = (
   status,
   domain: name,
   aliases: [],
-  docroot: kind === "node" ? "" : "public",
+  docroot: usesPhp(kind) ? "public" : "",
   php_pin: null,
   php_request,
   has_node: node,
-  node_enabled: kind === "node",
+  node_enabled: !usesPhp(kind),
   node_command: node ? "npm run dev" : null,
   node_request: node ? "22" : null,
   node_pin: null,
@@ -172,6 +172,7 @@ const sample = (
 
 let mockProjects: Project[] = [
   sample("api-pagamentos", "laravel", "imported", "^8.2", false),
+  sample("api-rust", "laravel-rust", "imported", null, true),
   sample("blog-pessoal", "php", "new", "8.1", false),
   sample("loja-virtual", "laravel", "imported", "^8.3", true),
   sample("painel-admin", "laravel", "new", "^8.4", true),

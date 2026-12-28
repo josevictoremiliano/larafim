@@ -15,6 +15,8 @@ O Larafim só lê arquivos que já existem no projeto:
 | Sinal | Conclusão |
 |---|---|
 | `artisan` + `composer.json` | Laravel, pasta pública `public/` |
+| `go.mod` que exige `go.laravel.com` | Laravel Go |
+| `Cargo.toml` com a biblioteca `app` e a dependência `laravel-rust` | Laravel Rust |
 | `composer.json` ou `index.php` | PHP; pasta pública `public/` se existir, senão a raiz |
 | `.php-version` | Versão do PHP pedida (tem prioridade) |
 | `composer.json` › `require.php` | Versão do PHP pedida (ex.: `^8.3`) |
@@ -108,6 +110,8 @@ Como funciona por baixo:
   primeira requisição e desliga depois de 10 minutos parado.
 - **Projetos Node:** o servidor de desenvolvimento roda com `PORT` definido, e o gateway encaminha o
   domínio para ele, com WebSocket (o *hot reload* do Vite funciona).
+- **Projetos Laravel Go e Laravel Rust:** o domínio vai para o próprio programa, que o Larafim sobe com
+  `SERVER_HOST` e `SERVER_PORT` definidos (veja [Laravel Go e Rust](laravel-go-e-rust.md)).
 - **Projetos Laravel + Vite:** o PHP atende o domínio, e o Vite roda ao lado com `APP_URL` apontando
   para o endereço `.offline`.
 - **Projetos com Docker** (modos **Junto com o projeto** e **Tudo no Docker**): o `docker compose up`

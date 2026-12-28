@@ -33,7 +33,7 @@ export interface AppInfo {
   fixed_tld: string | null;
 }
 
-export type ProjectKind = "laravel" | "php" | "node";
+export type ProjectKind = "laravel" | "php" | "node" | "laravel-go" | "laravel-rust";
 
 export type SettingsSection = "general" | "folders" | "network" | "php" | "terminal" | "node" | "services" | "mcp" | "diagnostics" | "about";
 
@@ -126,4 +126,12 @@ export const kindLabel: Record<ProjectKind, string> = {
   laravel: "Laravel",
   php: "PHP",
   node: "Node.js",
+  "laravel-go": "Laravel Go",
+  "laravel-rust": "Laravel Rust",
 };
+
+/** O PHP do Larafim atende o domínio (os outros têm servidor próprio). */
+export const usesPhp = (kind: ProjectKind) => kind === "laravel" || kind === "php";
+
+/** Laravel Go/Rust: o próprio programa atende, depois de compilar. */
+export const isCompiled = (kind: ProjectKind) => kind === "laravel-go" || kind === "laravel-rust";

@@ -230,7 +230,7 @@ fn start(app: &AppHandle, dir: &Path, file: &str, action: &str, services: &[Stri
     let env = ENV.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let node_dir = app.state::<AppState>().paths.bin_dir();
     tracing::info!(path = %dir.display(), action, services = services.join(","), "docker compose");
-    dev.start(DevSpec { key: k, cwd: dir.to_path_buf(), command, node_dir, env }).map_err(|e| e.to_string())
+    dev.start(DevSpec { key: k, cwd: dir.to_path_buf(), command, node_dir, env, fixed_port: None }).map_err(|e| e.to_string())
 }
 
 /// Sobe, para ou remove os contêineres. Volta na hora; a saída chega pelos

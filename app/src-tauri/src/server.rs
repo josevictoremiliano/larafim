@@ -98,7 +98,7 @@ pub(crate) fn views(state: &AppState) -> Vec<ProjectView> {
 
 /// Qual PHP instalado um projeto usa agora: (runtime, faltando?).
 pub(crate) fn php_for(view: &ProjectView, installed: &[rphp::InstalledPhp]) -> (Option<PhpRuntime>, bool) {
-    if view.kind == ProjectKind::Node {
+    if !view.kind.uses_php() {
         return (None, false);
     }
     let found = match (&view.php_pin, &view.php_request) {
@@ -121,16 +121,17 @@ fn build_routes(app: &AppHandle) -> Routes {
     let mut routes = Routes::default();
     for v in views(&state).into_iter().filter(|v| v.status == ProjectStatus::Imported) {
         let (php, php_missing) = php_for(&v, &installed);
-        // Projeto só de Node: o gateway repassa para o servidor de dev. Tudo no
+        // Projeto Node ou Laravel Go/Rust: o gateway repassa para o servidor de dev. Tudo no
         // Docker: repassa para a porta publicada do serviço web.
         let proxy = match full_docker_port(&v) {
             Some(port) => Some(Arc::new(std::sync::Mutex::new(Some(port)))),
-            None => (v.kind == ProjectKind::Node)
+            None => v.kind.has_app_server()
                 .then(|| dev.port_cell(&dev_key(&v.path)).unwrap_or_else(|| Arc::new(std::sync::Mutex::new(None)))),
         };
         // Reverb ligado: o WebSocket do navegador passa pelo gateway.
         let ws = v.reverb_port.filter(|_| v.kind == ProjectKind::Laravel && v.workers.iter().any(|w| w == "reverb"));
-        let site = Site { name: v.name.clone(), docroot: v.path.join(&v.docroot), php, php_missing, online: v.online, proxy, ws };
+        let compiled = v.kind.is_compiled() && full_docker_port(&v).is_none();
+        let site = Site { name: v.name.clone(), docroot: v.path.join(&v.docroot), php, php_missing, online: v.online, proxy, compiled, ws };
         // Aliases apontam para o mesmo site (mesmo PHP, proxy e Reverb).
         let aliases = state.projects.lock().unwrap().find(&v.path).map(|c| c.alias_hosts(&tld)).unwrap_or_default();
         for host in aliases {
@@ -152,6 +153,7 @@ fn build_routes(app: &AppHandle) -> Routes {
                 php_missing: false,
                 online: true,
                 proxy: Some(cell),
+                compiled: false,
                 ws: None,
             },
         );
@@ -168,6 +170,7 @@ fn build_routes(app: &AppHandle) -> Routes {
                 php_missing: false,
                 online: true,
                 proxy: Some(Arc::new(std::sync::Mutex::new(Some(crate::s3::S3_CONSOLE_PORT)))),
+                compiled: false,
                 ws: None,
             },
         );
@@ -185,6 +188,7 @@ fn build_routes(app: &AppHandle) -> Routes {
                 php_missing: false,
                 online: true,
                 proxy: None,
+                compiled: false,
                 ws: None,
             },
         );
@@ -689,9 +693,9 @@ fn is_node_key(key: &str) -> bool {
     !key.contains('|') && !key.starts_with("service:") && !key.starts_with("create:")
 }
 
-/// Projeto Node, ou PHP com "Servidor do Node" ligado (ex.: Laravel + Vite).
+/// Projeto Node ou Laravel Go/Rust, ou PHP com "Servidor do Node" ligado (ex.: Laravel + Vite).
 fn needs_dev(v: &ProjectView) -> bool {
-    (v.kind == ProjectKind::Node || v.node_enabled) && full_docker_port(v).is_none()
+    (v.kind.has_app_server() || v.node_enabled) && full_docker_port(v).is_none()
 }
 
 /// Modo "tudo no Docker": a porta do serviço web.
@@ -711,11 +715,26 @@ fn start_dev(app: &AppHandle, v: &ProjectView) -> Result<(), ServerError> {
         .clone()
         .filter(|c| !c.trim().is_empty())
         .ok_or_else(|| ServerError::new("no_command", t!("Informe o comando do Node do projeto (ex.: npm run dev).")))?;
+    // O Larafim ainda não instala Go nem Rust: usa os do PATH.
+    if let Some(tool) = v.kind.toolchain()
+        && crate::node_create::which(tool).is_none()
+    {
+        let name = if v.kind == ProjectKind::LaravelGo { "Go" } else { "Rust" };
+        return Err(ServerError::new(
+            "no_toolchain",
+            t!("O {name} não foi encontrado no PATH. Instale-o e abra o Larafim de novo.", name = name),
+        ));
+    }
     let sel = rnode::select(&state.paths, &v.path);
-    let Some(node) = sel.node else {
-        let mut e = ServerError::new("no_node", format!("Node.js: {}.", sel.reason));
-        e.suggest = v.node_pin.clone().or_else(|| v.node_request.as_deref().and_then(first_number));
-        return Err(e);
+    let node_dir = match sel.node {
+        Some(node) => node.dir.clone(),
+        // Laravel Go/Rust sem `package.json`: não precisa do Node.
+        None if v.kind.is_compiled() && !v.has_node => state.paths.bin_dir(),
+        None => {
+            let mut e = ServerError::new("no_node", format!("Node.js: {}.", sel.reason));
+            e.suggest = v.node_pin.clone().or_else(|| v.node_request.as_deref().and_then(first_number));
+            return Err(e);
+        }
     };
     let (tld, http_port) = {
         let c = state.config.lock().unwrap();
@@ -724,14 +743,21 @@ fn start_dev(app: &AppHandle, v: &ProjectView) -> Result<(), ServerError> {
     let url = project_url(&v.domain, &tld, http_port);
     // APP_URL: o plugin do Laravel para o Vite libera o domínio do projeto (CORS).
     let mut env = vec![("APP_URL".to_string(), url.clone()), ("LARAFIM_URL".to_string(), url)];
-    if v.kind == ProjectKind::Node {
+    let mut fixed_port = None;
+    if v.kind.has_app_server() {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .unwrap_or(3000);
         env.push(("PORT".into(), port.to_string()));
+        // O Laravel Go/Rust ignora PORT e lê estas (que vencem as do `.env`).
+        if v.kind.is_compiled() {
+            env.push(("SERVER_HOST".into(), "127.0.0.1".into()));
+            env.push(("SERVER_PORT".into(), port.to_string()));
+            fixed_port = Some(port);
+        }
     }
-    let spec = DevSpec { key: dev_key(&v.path), cwd: v.path.clone(), command: command.clone(), node_dir: node.dir.clone(), env };
+    let spec = DevSpec { key: dev_key(&v.path), cwd: v.path.clone(), command: command.clone(), node_dir, env, fixed_port };
     app.state::<ServerState>()
         .dev
         .start(spec)

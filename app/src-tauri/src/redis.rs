@@ -259,7 +259,7 @@ pub async fn start_redis(app: &AppHandle) -> Result<(), String> {
     };
     app.state::<ServerState>()
         .dev
-        .start(DevSpec { key: REDIS_KEY.into(), cwd, command, node_dir: data, env: Vec::new() })
+        .start(DevSpec { key: REDIS_KEY.into(), cwd, command, node_dir: data, env: Vec::new(), fixed_port: None })
         .map_err(|e| e.to_string())?;
     // Na primeira vez o Docker baixa a imagem: espera mais.
     let started = Instant::now();

@@ -388,7 +388,7 @@ fn run_next(app: &AppHandle, mut job: Job) -> CmdResult<()> {
     let started = app
         .state::<ServerState>()
         .dev
-        .start(DevSpec { key: key.clone(), cwd, command: stage.command, node_dir: paths.bin_dir(), env })
+        .start(DevSpec { key: key.clone(), cwd, command: stage.command, node_dir: paths.bin_dir(), env, fixed_port: None })
         .map_err(|e| e.to_string());
     if started.is_err() {
         app.state::<NodeCreateState>().jobs.lock().unwrap().remove(&key);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { usesPhp } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import Glyph, { type GlyphName } from "../lib/Glyph.svelte";
   import type { Project } from "../lib/projects";
@@ -135,14 +136,14 @@
       </button>
     </form>
   {/if}
-  {#if project.kind !== "node"}
+  {#if usesPhp(project.kind)}
     <div class="grid">
       {#each composer as a (a.command)}{@render button(a)}{/each}
     </div>
   {/if}
 
   {#if node && node.deps !== "none"}
-    {#if project.kind !== "node"}<div class="caption sub">Node · {node.manager}</div>{/if}
+    {#if usesPhp(project.kind)}<div class="caption sub">Node · {node.manager}</div>{/if}
     {#if !node.manager_found}
       <div class="notice">
         <Glyph name="info" size={14} />

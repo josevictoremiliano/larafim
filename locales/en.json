@@ -323,7 +323,7 @@
   "Servidor": "Server",
   "Servidor desligado": "Server off",
   "Servidor do Node": "Node server",
-  "Servidor do Node não respondeu": "The Node server did not respond",
+  "O servidor do projeto não respondeu": "The project server did not respond",
   "Servidor ligado · porta {port}": "Server on · port {port}",
   "Serviços": "Services",
   "Seções": "Sections",
@@ -1253,5 +1253,9 @@
   "Na versão da Microsoft Store o sufixo é fixo": "In the Microsoft Store version the suffix is fixed",
   "O .env ainda usa o endereço antigo. Agora este projeto abre em {host}.": "The .env still uses the old address. This project now opens at {host}.",
   "Endereço antigo no .env": "Old address in .env",
-  "Atualizar…": "Update…"
+  "Atualizar…": "Update…",
+  "Compilando…": "Compiling…",
+  "Reiniciar o servidor": "Restart the server",
+  "O projeto <strong>{name}</strong> está compilando. A primeira vez pode levar alguns minutos. Se demorar, veja a saída do comando no painel do projeto no Larafim: pode haver um erro no código.": "The project <strong>{name}</strong> is compiling. The first time can take a few minutes. If it takes too long, check the command output in the project panel in Larafim: there may be an error in the code.",
+  "O {name} não foi encontrado no PATH. Instale-o e abra o Larafim de novo.": "{name} was not found in PATH. Install it and open Larafim again."
 }

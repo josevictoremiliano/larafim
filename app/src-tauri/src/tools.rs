@@ -168,6 +168,7 @@ pub async fn start_mailpit(app: &AppHandle) -> Result<(), String> {
             command,
             node_dir: tools::mailpit_dir(&paths),
             env: vec![("PORT".into(), MAIL_UI_PORT.to_string())],
+            fixed_port: None,
         })
         .map_err(|e| e.to_string())?;
     crate::server::after_change(app, false);
@@ -781,6 +782,7 @@ pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result
             command: format!("\"{}\" {args}", exe.display()),
             node_dir: php.dir.clone(),
             env: Vec::new(),
+            fixed_port: None,
         })
         .map_err(|e| e.to_string())
 }
@@ -1670,7 +1672,7 @@ fn start_create(app: &AppHandle, key: &str, cwd: &Path, command: String, job: &C
     }
     app.state::<ServerState>()
         .dev
-        .start(DevSpec { key: key.to_string(), cwd: cwd.to_path_buf(), command, node_dir: paths.bin_dir(), env })
+        .start(DevSpec { key: key.to_string(), cwd: cwd.to_path_buf(), command, node_dir: paths.bin_dir(), env, fixed_port: None })
         .map_err(|e| e.to_string())
 }
 

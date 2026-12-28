@@ -407,7 +407,7 @@ fn default_config(d: &DetectedProject, domain: String) -> ProjectConfig {
         aliases: Vec::new(),
         php: None,
         docroot: d.docroot.clone(),
-        node: d.kind == ProjectKind::Node && d.node_command.is_some(),
+        node: d.kind.has_app_server() && d.node_command.is_some(),
         node_command: d.node_command.clone(),
         node_version: None,
         database: None,

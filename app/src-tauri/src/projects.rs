@@ -269,7 +269,7 @@ pub fn inspect_folder(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Fo
             aliases: Vec::new(),
             php: None,
             docroot: d.docroot.clone(),
-            node: d.kind == larafim_core::ProjectKind::Node && d.node_command.is_some(),
+            node: d.kind.has_app_server() && d.node_command.is_some(),
             node_command: d.node_command.clone(),
             node_version: None,
             database: None,

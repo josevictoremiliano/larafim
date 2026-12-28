@@ -19,7 +19,8 @@ Os riscos que ele trata:
 ### O que o Larafim não protege
 
 - **Código dos seus projetos.** Ligar um projeto roda o PHP dele e o comando do Node que o
-  `package.json` define (`npm run dev`), e workers rodam `php artisan`. Isso é o objetivo do app, então
+  `package.json` define (`npm run dev`), e workers rodam `php artisan`. Projetos Laravel Go e Rust
+  também são compilados, o que executa código das dependências. Isso é o objetivo do app, então
   só ligue projetos em que você confia, como faria com `npm install` ou `php artisan serve`.
 - **Outros programas do seu usuário.** Um programa malicioso rodando como você já tem os mesmos
   acessos que o Larafim.
@@ -116,7 +117,8 @@ Código: [`resolve.rs`](../crates/larafim-server/src/resolve.rs),
 [`gateway.rs`](../crates/larafim-server/src/gateway.rs).
 
 - Escuta só em `127.0.0.1`. Domínios desconhecidos recebem uma página de "não encontrado", o que
-  bloqueia *DNS rebinding* contra os projetos.
+  bloqueia *DNS rebinding* contra os projetos. Projetos Laravel Go e Rust recebem o `Host` do navegador,
+  mas só depois dessa checagem, e escutam só em `127.0.0.1`.
 - O caminho da URL é decodificado e cada pedaço é checado. São recusados:
   - `..`, `\`, `:`, byte nulo e caracteres de controle;
   - arquivos ocultos (`.env`, `.git`), exceto `.well-known`;
@@ -272,6 +274,8 @@ escolher a pasta dos executáveis do cliente de banco.
 | Filas e WSL na linha de comando | `safety::tests::queue_names`, `wsl_distros`, `queues::tests::hostile_names_never_become_arguments`, `redis::tests::hostile_wsl_names_are_dropped`, `config::tests::redis_config_is_validated` |
 | Caminhos no servidor local | `resolve::tests::protections`, `windows_name_tricks` |
 | XSS nas páginas do gateway | `pages::tests::request_data_is_escaped` |
+| `Host` repassado só de domínios cadastrados | `proxy::tests::compiled_app_keeps_host_and_shows_compiling_page` |
+| `go.mod` e `Cargo.toml` de fora | `projects::tests::laravel_go_and_rust_reject_lookalikes` |
 | CA restrita ao domínio local | `tls::tests::ca_issues_only_inside_tld` |
 | Nomes de banco | `mariadb::tests::names_and_ini` |
 | Release adulterada no aviso de versão | `app_update::tests::refuses_tampered_release` |

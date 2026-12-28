@@ -231,7 +231,7 @@ mod tests {
         let mut routes = Routes::default();
         routes.sites.insert(
             host.clone(),
-            Site { name: "loja".into(), docroot: tmp.path().to_path_buf(), php: None, php_missing: false, online: true, proxy: None, ws: None },
+            Site { name: "loja".into(), docroot: tmp.path().to_path_buf(), php: None, php_missing: false, online: true, proxy: None, compiled: false, ws: None },
         );
         let ca = generate_ca(tld, "teste").unwrap();
         let resolver = Arc::new(SniResolver::new(&ca, tld).unwrap());

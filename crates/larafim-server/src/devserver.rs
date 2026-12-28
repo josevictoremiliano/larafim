@@ -27,6 +27,9 @@ pub struct DevSpec {
     pub node_dir: PathBuf,
     /// Variáveis extras (PORT, APP_URL…).
     pub env: Vec<(String, String)>,
+    /// Porta que o servidor vai usar com certeza. Com ela o log não decide nada:
+    /// no Laravel Go/Rust a primeira URL impressa costuma ser a do Vite.
+    pub fixed_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -166,7 +169,7 @@ impl DevServers {
             exit_code: None,
             command: spec.command.clone(),
         }));
-        let port: PortCell = Arc::new(Mutex::new(None));
+        let port: PortCell = Arc::new(Mutex::new(spec.fixed_port));
         let logs = Arc::new(Mutex::new(VecDeque::new()));
         tracing::info!(key = spec.key, command = spec.command, "servidor do Node iniciando");
         (self.listener)(DevEvent::Status(status.lock().unwrap().clone()));
@@ -179,6 +182,7 @@ impl DevServers {
         for reader in readers {
             let (status, port, logs, listener, key) =
                 (status.clone(), port.clone(), logs.clone(), self.listener.clone(), spec.key.clone());
+            let fixed = spec.fixed_port.is_some();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(reader).lines();
                 while let Ok(Some(raw)) = lines.next_line().await {
@@ -192,7 +196,7 @@ impl DevServers {
                     }
                     let discovered = {
                         let mut p = port.lock().unwrap();
-                        match (p.is_none(), find_local_port(&line)) {
+                        match (p.is_none() && !fixed, find_local_port(&line)) {
                             (true, Some(found)) => {
                                 *p = Some(found);
                                 Some(found)
@@ -215,10 +219,37 @@ impl DevServers {
             });
         }
 
+        // Porta fixa: pronto quando ela responder (a primeira compilação pode levar minutos).
+        if let Some(fixed) = spec.fixed_port {
+            let (status, listener, key) = (status.clone(), self.listener.clone(), spec.key.clone());
+            tokio::spawn(async move {
+                let begin = std::time::Instant::now();
+                while status.lock().unwrap().state == DevState::Starting {
+                    if crate::proxy::connect_compiled(fixed).await.is_ok() {
+                        let snapshot = {
+                            let mut s = status.lock().unwrap();
+                            if s.state != DevState::Starting {
+                                return;
+                            }
+                            s.state = DevState::Running;
+                            s.port = Some(fixed);
+                            s.clone()
+                        };
+                        tracing::info!(key, port = fixed, "servidor do projeto pronto");
+                        listener(DevEvent::Status(snapshot));
+                        return;
+                    }
+                    // Código com erro pode ficar horas sem compilar: espaça as tentativas.
+                    let wait = if begin.elapsed().as_secs() < 300 { 500 } else { 5000 };
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                }
+            });
+        }
+
         // Se em 4 s o comando não imprimiu uma URL (ex.: Vite do Laravel sem
         // log, scripts próprios), considera rodando — e, se havia PORT
         // definida, usa ela para o proxy.
-        {
+        if spec.fixed_port.is_none() {
             let expected: Option<u16> = spec.env.iter().find(|(k, _)| k == "PORT").and_then(|(_, v)| v.parse().ok());
             let (status, port, listener) = (status.clone(), port.clone(), self.listener.clone());
             tokio::spawn(async move {
@@ -371,6 +402,7 @@ mod tests {
                 command: r#"mkdir "pasta com espaço\nova" && echo feito"#.into(),
                 node_dir: tmp.path().to_path_buf(),
                 env: vec![],
+                fixed_port: None,
             })
             .unwrap();
         for _ in 0..100 {
@@ -392,6 +424,42 @@ mod tests {
         assert_eq!(strip_ansi("\u{1b}[32m➜\u{1b}[39m  Local: \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m"), "➜  Local: http://localhost:5173/");
     }
 
+    /// Porta fixa: a URL do Vite no log não muda a porta, e o servidor só
+    /// fica "rodando" quando a porta dele responde.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fixed_port_ignores_log_and_waits_for_the_socket() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let servers = DevServers::new(|_| {});
+        let tmp = tempfile::tempdir().unwrap();
+        servers
+            .start(DevSpec {
+                key: "go".into(),
+                cwd: tmp.path().to_path_buf(),
+                command: "echo   Local: http://localhost:5173/ && ping -n 30 127.0.0.1 >nul".into(),
+                node_dir: tmp.path().to_path_buf(),
+                env: vec![],
+                fixed_port: Some(port),
+            })
+            .unwrap();
+        // Passa dos 4 s do modo antigo, que marcaria "rodando" sem conferir.
+        tokio::time::sleep(std::time::Duration::from_millis(4500)).await;
+        assert!(servers.logs("go").iter().any(|l| l.contains("5173")));
+        let s = servers.status("go").unwrap();
+        assert_eq!((s.state, s.port), (DevState::Starting, None));
+        assert_eq!(*servers.port_cell("go").unwrap().lock().unwrap(), Some(port));
+
+        let _app = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        for _ in 0..100 {
+            if servers.status("go").unwrap().state == DevState::Running {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let s = servers.status("go").unwrap();
+        assert_eq!((s.state, s.port), (DevState::Running, Some(port)));
+        servers.stop("go");
+    }
+
     /// Sobe um "servidor" de verdade via cmd, lê a porta e para a árvore.
     #[tokio::test(flavor = "multi_thread")]
     async fn start_detect_and_stop() {
@@ -406,6 +474,7 @@ mod tests {
                 command: "echo   Local: http://localhost:%PORT%/ && ping -n 30 127.0.0.1 >nul".into(),
                 node_dir: tmp.path().to_path_buf(),
                 env: vec![("PORT".into(), "4321".into())],
+                fixed_port: None,
             })
             .unwrap();
         for _ in 0..100 {
