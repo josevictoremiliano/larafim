@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use larafim_core::envfile::{self, DiffLine, EnvChange};
+use larafim_core::projects::compiled_kind;
 use larafim_core::store::same_path;
 use larafim_core::{ProjectKind, ProjectView, reverb, safety};
+use larafim_mcp::schemars::JsonSchema;
 use larafim_runtimes::php::{self as rphp};
-use larafim_runtimes::{http_client, tools};
+use larafim_runtimes::toolchain::Tool;
+use larafim_runtimes::{http_client, postgres, tools};
 use larafim_server::DevSpec;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -34,7 +37,9 @@ pub struct ToolsState {
 #[derive(Clone)]
 struct CreateJob {
     path: PathBuf,
-    php: String,
+    stack: Stack,
+    /// Só nos projetos PHP.
+    php: Option<String>,
     database: String,
     /// Chave que a interface acompanha (a da primeira tentativa).
     ui_key: String,
@@ -168,6 +173,7 @@ pub async fn start_mailpit(app: &AppHandle) -> Result<(), String> {
             command,
             node_dir: tools::mailpit_dir(&paths),
             env: vec![("PORT".into(), MAIL_UI_PORT.to_string())],
+            fixed_port: None,
         })
         .map_err(|e| e.to_string())?;
     crate::server::after_change(app, false);
@@ -482,6 +488,17 @@ fn clear_config_cache(app: &AppHandle, path: &Path) {
     tracing::info!(path = %path.display(), ok, "config:clear depois de mudar o .env");
 }
 
+/// Laravel Go/Rust lê o `.env` só ao subir, e o PHP a cada requisição.
+async fn restart_app_if_running(app: &AppHandle, path: &Path) {
+    let Ok(view) = view_of(app, path) else { return };
+    if view.kind.is_compiled()
+        && app.state::<ServerState>().dev.is_running(&crate::server::dev_key(path))
+        && let Err(e) = crate::server::restart_dev(app.clone(), path.to_path_buf()).await
+    {
+        tracing::warn!(project = view.name, "servidor do projeto não reiniciou: {}", e.message);
+    }
+}
+
 /// Depois de mudar o `.env`: limpa o cache de configuração e reinicia os
 /// workers que estão rodando (processos longos leem o `.env` só ao subir).
 pub fn env_changed(app: &AppHandle, path: &Path) {
@@ -489,6 +506,7 @@ pub fn env_changed(app: &AppHandle, path: &Path) {
     tauri::async_runtime::spawn(async move {
         let (a, p) = (app.clone(), path.clone());
         let _ = tauri::async_runtime::spawn_blocking(move || clear_config_cache(&a, &p)).await;
+        restart_app_if_running(&app, &path).await;
         let Ok(view) = view_of(&app, &path) else { return };
         for w in ["queue", "schedule", "reverb"] {
             if app.state::<ServerState>().dev.is_running(&worker_key(&path, w))
@@ -617,6 +635,19 @@ pub(crate) struct Captured {
 
 /// Como `run_captured`, sem juntar as saídas. Falha ao abrir vira `stderr`.
 pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> Captured {
+    run_with(exe, args, cwd, env, timeout, None)
+}
+
+/// Como `run_split`, mas o tempo limite (e o fim do Larafim) encerra também
+/// os processos que o programa abriu: um compilador não pode ficar para trás.
+pub(crate) fn run_tree(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration) -> Captured {
+    run_with(exe, args, cwd, env, timeout, Some(larafim_server::devserver::job::Job::new()))
+}
+
+fn run_with(
+    exe: &Path, args: &[String], cwd: &Path, env: &[(&str, String)], timeout: std::time::Duration,
+    job: Option<larafim_server::devserver::job::Job>,
+) -> Captured {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -632,6 +663,11 @@ pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, S
         Ok(c) => c,
         Err(e) => return Captured { ok: false, timed_out: false, stdout: Vec::new(), stderr: e.to_string().into_bytes() },
     };
+    #[cfg(windows)]
+    if let Some(job) = &job {
+        use std::os::windows::io::AsRawHandle;
+        job.assign(child.as_raw_handle());
+    }
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -648,6 +684,9 @@ pub(crate) fn run_split(exe: &Path, args: &[String], cwd: &Path, env: &[(&str, S
         match child.try_wait() {
             Ok(Some(s)) => break (s.success(), false),
             Ok(None) if started.elapsed() > timeout => {
+                if let Some(job) = &job {
+                    job.terminate();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break (false, true);
@@ -675,6 +714,20 @@ pub(crate) async fn project_run_locked(app: AppHandle, guard: &crate::project_en
         let result = crate::node_quick::run(&app, &view, tool == "node-install", &command).await;
         tracing::info!(path = %path.display(), tool, command, ok = result.as_ref().is_ok_and(|r| r.ok), "ação rápida");
         return result;
+    }
+    // Laravel Go/Rust: o comando é do próprio programa, sem PHP.
+    if view.kind.is_compiled() {
+        if tool != "artisan" {
+            return Err(t!("ferramenta desconhecida"));
+        }
+        let mut args = larafim_core::artisan::app_args(&command)?;
+        // Cache, fila e sessão usam o banco por padrão: liga para qualquer comando.
+        crate::server::start_project_db(&app, &view).await?;
+        args.push("--no-interaction".into());
+        let started = std::time::Instant::now();
+        let (ok, output) = crate::compiled::run(&app, &path, args).await?;
+        tracing::info!(path = %path.display(), tool, command, ok, "ação rápida");
+        return Ok(RunResult { ok, output, millis: started.elapsed().as_millis() as u64 });
     }
     let paths = app.state::<AppState>().paths.clone();
     let installed = rphp::list_installed(&paths.php_dir());
@@ -738,12 +791,20 @@ fn worker_command(worker: &str) -> Option<&'static str> {
     }
 }
 
-/// Sobe um worker com o PHP do projeto.
+/// O projeto aceita este worker? No Go e no Rust a fila já roda no `npm run dev`.
+fn check_worker(kind: ProjectKind, worker: &str) -> Result<(), String> {
+    match kind {
+        ProjectKind::Laravel => Ok(()),
+        _ if !kind.is_compiled() => Err(t!("workers só existem em projetos Laravel")),
+        _ if worker == "queue" => Err(t!("neste projeto a fila já roda junto com o servidor (npm run dev)")),
+        _ => Ok(()),
+    }
+}
+
+/// Sobe um worker com o PHP do projeto (ou com o próprio programa, no Go e no Rust).
 pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result<(), String> {
     let args = worker_command(worker).ok_or_else(|| t!("worker desconhecido"))?;
-    if view.kind != ProjectKind::Laravel {
-        return Err(t!("workers só existem em projetos Laravel"));
-    }
+    check_worker(view.kind, worker)?;
     let key = worker_key(&view.path, worker);
     // O Reverb escuta na porta do projeto (a linha de comando vale mais que o
     // .env), para dois projetos não disputarem a 8080.
@@ -769,6 +830,23 @@ pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result
     } else {
         args.to_string()
     };
+    if view.kind.is_compiled() {
+        let dev = &app.state::<ServerState>().dev;
+        // Para antes: o programa aberto não deixa apagar o arquivo antigo.
+        dev.stop(&key);
+        let args = args.trim_start_matches("artisan ");
+        let (command, env) = crate::compiled::worker_command(app, view, worker, args)?;
+        return dev
+            .start(DevSpec {
+                key,
+                cwd: view.path.clone(),
+                command,
+                node_dir: app.state::<AppState>().paths.bin_dir(),
+                env,
+                fixed_port: None,
+            })
+            .map_err(|e| e.to_string());
+    }
     let installed = rphp::list_installed(&app.state::<AppState>().paths.php_dir());
     let (php, _) = crate::server::php_for(view, &installed);
     let php = php.ok_or_else(|| t!("nenhum PHP instalado atende a este projeto"))?;
@@ -781,6 +859,7 @@ pub fn start_worker(app: &AppHandle, view: &ProjectView, worker: &str) -> Result
             command: format!("\"{}\" {args}", exe.display()),
             node_dir: php.dir.clone(),
             env: Vec::new(),
+            fixed_port: None,
         })
         .map_err(|e| e.to_string())
 }
@@ -794,6 +873,9 @@ pub fn stop_workers(app: &AppHandle, path: &Path) {
 /// Liga os workers marcados de um projeto (ao ficar online).
 pub fn start_workers(app: &AppHandle, view: &ProjectView) {
     for w in &view.workers {
+        if check_worker(view.kind, w).is_err() {
+            continue;
+        }
         // Fila ligada antes de existir a descoberta: descobre e liga depois.
         if w == "queue" && view.queues.is_empty() {
             let (app, view) = (app.clone(), view.clone());
@@ -827,6 +909,9 @@ pub async fn worker_set(app: AppHandle, path: PathBuf, worker: String, enabled: 
     if worker == "reverb" && enabled {
         return reverb_enable(&app, &path).await;
     }
+    if enabled {
+        check_worker(view_of(&app, &path)?.kind, &worker)?;
+    }
     // Primeira vez: descobre as filas do projeto antes de ligar.
     if worker == "queue" && enabled && view_of(&app, &path)?.queues.is_empty() {
         let found = discover_queues(&app, &view_of(&app, &path)?).await;
@@ -853,9 +938,12 @@ pub async fn worker_set(app: AppHandle, path: PathBuf, worker: String, enabled: 
 #[tauri::command]
 pub async fn worker_restart(app: AppHandle, path: PathBuf, worker: String) -> CmdResult<()> {
     let view = view_of(&app, &path)?;
+    check_worker(view.kind, &worker)?;
     if worker == "reverb" {
         crate::server::start_project_db(&app, &view).await?;
-        start_reverb(&app, &view).await
+        start_reverb(&app, &view).await?;
+        stop_reverb_if_offline(&app, &path);
+        Ok(())
     } else {
         start_worker(&app, &view, &worker)
     }
@@ -870,7 +958,10 @@ pub fn process_info(app: AppHandle, key: String) -> crate::server::DevInfo {
 /// Projeto tem Reverb instalado?
 #[tauri::command]
 pub fn has_reverb(path: PathBuf) -> bool {
-    reverb::is_installed(&path)
+    match compiled_kind(&path) {
+        Some(kind) => larafim_core::compiled::missing_reverb(&path, kind).is_none(),
+        None => reverb::is_installed(&path),
+    }
 }
 
 /// Instala o Reverb no projeto (a pessoa confirma antes): o mesmo que
@@ -1102,7 +1193,7 @@ pub struct ReverbPreview {
 pub fn reverb_preview(app: AppHandle, path: PathBuf) -> CmdResult<ReverbPreview> {
     let env = envfile::env_path(&path);
     let example = path.join(".env.example");
-    if !reverb::is_installed(&path) {
+    if !has_reverb(path.clone()) {
         return Ok(ReverbPreview { installed: false, port: 0, diff: Vec::new(), from_example: false, no_env: false });
     }
     let port = reverb_port_for(&app, &path)?;
@@ -1127,11 +1218,18 @@ async fn start_reverb(app: &AppHandle, view: &ProjectView) -> Result<(), String>
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::time::{Duration, sleep, timeout};
 
+    // Compila antes (no Rust leva minutos): a espera abaixo é só pelo servidor.
+    let wait = if view.kind.is_compiled() {
+        crate::compiled::check_build(app, view, "reverb").await?;
+        60
+    } else {
+        12
+    };
     let port = view.reverb_port.ok_or_else(|| t!("ligue o Reverb pelo painel do projeto para escolher a porta"))?;
     let key = worker_key(&view.path, "reverb");
     let dev = &app.state::<ServerState>().dev;
     start_worker(app, view, "reverb")?;
-    let ready = timeout(Duration::from_secs(12), async {
+    let ready = timeout(Duration::from_secs(wait), async {
         while dev.is_running(&key) {
             let probe = timeout(Duration::from_millis(300), async {
                 let mut socket = tokio::net::TcpStream::connect((reverb::HOST, port)).await?;
@@ -1160,6 +1258,14 @@ async fn start_reverb(app: &AppHandle, view: &ProjectView) -> Result<(), String>
     Err(t!("o Reverb encerrou antes de aceitar conexões. Confira o log do processo."))
 }
 
+/// Lê a situação de agora: o projeto pode ter sido desligado enquanto o
+/// Reverb compilava ou iniciava.
+fn stop_reverb_if_offline(app: &AppHandle, path: &Path) {
+    if !view_of(app, path).is_ok_and(|v| v.online) {
+        app.state::<ServerState>().dev.stop(&worker_key(path, "reverb"));
+    }
+}
+
 /// Liga o Reverb do projeto: escolhe a porta, ajusta o `.env` (com cópia),
 /// marca para ligar junto com o projeto e já inicia.
 async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
@@ -1170,10 +1276,11 @@ async fn reverb_enable(app: &AppHandle, path: &Path) -> Result<(), String> {
 async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::ProjectEnvGuard) -> Result<(), String> {
     let path = guard.path();
     let mut view = view_of(app, path)?;
-    if view.kind != ProjectKind::Laravel {
-        return Err(t!("workers só existem em projetos Laravel"));
+    check_worker(view.kind, "reverb")?;
+    if view.kind.is_compiled() && let Some(m) = larafim_core::compiled::missing_reverb(path, view.kind) {
+        return Err(t!("O Reverb é uma opção deste projeto. Acrescente em {file}: {line}", file = m.file, line = m.line));
     }
-    if !reverb::is_installed(path) {
+    if !has_reverb(path.to_path_buf()) {
         return Err(t!("o Reverb não está instalado neste projeto (php artisan install:broadcasting)"));
     }
     let port = reverb_port_for(app, path)?;
@@ -1203,14 +1310,13 @@ async fn reverb_enable_locked(app: &AppHandle, guard: &crate::project_env::Proje
     }
     // Com o projeto offline o Reverb só sobe para validar a configuração:
     // ele roda junto com o projeto, então desliga até o projeto ficar online.
-    if !view.online {
-        app.state::<ServerState>().dev.stop(&worker_key(path, "reverb"));
-    }
+    stop_reverb_if_offline(app, path);
     tracing::info!(path = %path.display(), port, "Reverb do projeto ligado");
     // Rotas novas: o gateway passa a repassar o WebSocket para a porta.
     crate::server::after_change(app, false);
     // A fila também publica eventos: precisa ler o BROADCAST_* novo.
     restart_queue_if_running(app, path)?;
+    restart_app_if_running(app, path).await;
     Ok(())
 }
 
@@ -1262,17 +1368,44 @@ pub(crate) async fn xdebug_set_if(app: AppHandle, version: String, enabled: bool
 
 // ================= Projeto Laravel novo =================
 
+/// Linguagem do projeto novo.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Default, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+#[schemars(crate = "larafim_mcp::schemars")]
+pub enum Stack {
+    #[default]
+    Php,
+    Go,
+    Rust,
+}
+
+impl Stack {
+    /// Go e Rust: o tipo que a pasta criada precisa ter.
+    fn compiled(self) -> Option<ProjectKind> {
+        match self {
+            Stack::Php => None,
+            Stack::Go => Some(ProjectKind::LaravelGo),
+            Stack::Rust => Some(ProjectKind::LaravelRust),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct NewLaravel {
     pub(crate) name: String,
     pub(crate) root: PathBuf,
-    pub(crate) php: String,
-    /// Id de um item de `LARAVEL_KITS` ("none", "react"…).
-    pub(crate) kit: String,
+    #[serde(default)]
+    pub(crate) stack: Stack,
+    /// Só no PHP.
+    #[serde(default)]
+    pub(crate) php: Option<String>,
+    /// Só no PHP: id de um item de `LARAVEL_KITS` ("none", "react"…).
+    #[serde(default)]
+    pub(crate) kit: Option<String>,
     /// Versão do starter kit com times (branch `teams`).
     #[serde(default)]
     pub(crate) teams: bool,
-    /// "sqlite" ou "mariadb"
+    /// PHP: "sqlite" ou "mariadb". Go e Rust: "postgres" ou "none".
     pub(crate) database: String,
     #[serde(flatten)]
     pub(crate) extras: Extras,
@@ -1369,6 +1502,90 @@ fn create_command(package: &str, name: &str, with_node: bool) -> String {
     command
 }
 
+/// Go e Rust: o instalador oficial cria o `.env`, a chave, instala o front-end
+/// e compila. O nome já passou por `project_name`.
+fn cli_command(kind: ProjectKind, name: &str) -> String {
+    let flag = if kind == ProjectKind::LaravelGo { "--go" } else { "--rust" };
+    format!("laravel new \"{name}\" {flag}")
+}
+
+/// Nome da pasta, que vai para o cmd.exe. Não pode começar com `-`, que seria
+/// lido como opção; o Go e o Rust exigem uma letra no começo.
+fn project_name(raw: &str, stack: Stack) -> CmdResult<String> {
+    let name = raw.trim().to_lowercase();
+    let valid = safety::is_safe_component(&name)
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err(t!("use só letras, números, - e _ no nome"));
+    }
+    if stack != Stack::Php && !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return Err(t!("em projetos Go e Rust, o nome precisa começar com uma letra"));
+    }
+    // O pacote Rust leva o nome da pasta, e o Cargo reserva estes.
+    if stack == Stack::Rust && ["build", "deps", "examples", "incremental"].contains(&name.as_str()) {
+        return Err(t!("o Rust não aceita um projeto chamado {name}", name = name));
+    }
+    Ok(name)
+}
+
+/// Opções que não existem na linguagem escolhida são recusadas, não ignoradas.
+fn check_options(input: &NewLaravel) -> CmdResult<()> {
+    let databases: &[&str] = if input.stack == Stack::Php { &["sqlite", "mariadb"] } else { &["postgres", "none"] };
+    if !databases.contains(&input.database.as_str()) {
+        return Err(t!("esse banco não está disponível para este tipo de projeto"));
+    }
+    let php_only = input.php.is_some() || input.kit.is_some() || input.teams || input.extras.pest || input.extras.boost;
+    if input.stack != Stack::Php && php_only {
+        return Err(t!("PHP, starter kit, Times, Pest e Boost só existem em projetos PHP"));
+    }
+    Ok(())
+}
+
+/// O que falta para criar um projeto Go ou Rust.
+#[derive(Serialize)]
+pub struct Requirement {
+    label: &'static str,
+    /// Seção das Configurações que resolve.
+    section: &'static str,
+    /// `false` = só avisa.
+    required: bool,
+}
+
+#[tauri::command]
+pub async fn laravel_missing(app: AppHandle, stack: Stack, database: String) -> CmdResult<Vec<Requirement>> {
+    let paths = app.state::<AppState>().paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut missing = missing_for(&paths, stack, &database);
+        // A busca pode errar numa instalação incomum: avisa, sem impedir.
+        if stack == Stack::Rust && crate::toolchain::lacks_cpp_tools(&paths) {
+            missing.push(Requirement { label: "C++", section: "toolchain", required: false });
+        }
+        missing
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn missing_for(paths: &larafim_core::Paths, stack: Stack, database: &str) -> Vec<Requirement> {
+    let Some(kind) = stack.compiled() else { return Vec::new() };
+    let mut missing = Vec::new();
+    if crate::toolchain::compiler(paths, kind).is_none() {
+        missing.push(Requirement { label: if stack == Stack::Go { "Go" } else { "Rust" }, section: "toolchain", required: true });
+    }
+    // Só a do Larafim: no PATH, `laravel` pode ser o instalador antigo, em PHP.
+    if Tool::LaravelCli.installed(paths).is_none() {
+        missing.push(Requirement { label: "Laravel CLI", section: "toolchain", required: true });
+    }
+    if larafim_runtimes::node::list_installed(&paths.node_dir()).is_empty() {
+        missing.push(Requirement { label: "Node.js", section: "node", required: true });
+    }
+    if database == "postgres" && postgres::list_installed(&postgres::postgres_dir(paths)).is_empty() {
+        missing.push(Requirement { label: "PostgreSQL", section: "services", required: true });
+    }
+    missing
+}
+
 /// `git add` + commit, sem falhar quando não há nada para commitar.
 fn commit(message: &str) -> String {
     format!("git add . && (git diff --cached --quiet || git commit -q -m \"{message}\")")
@@ -1379,8 +1596,10 @@ fn commit(message: &str) -> String {
 fn setup_stages(extras: Extras, starter_kit: bool, branch: &str) -> Vec<Stage> {
     let mut stages = Vec::new();
     if extras.git {
+        // A cópia do .env tem a chave do app e não está no .gitignore do Laravel:
+        // fica fora do Git deste computador, sem mexer nos arquivos do projeto.
         stages.push(Stage::Run(format!(
-            "echo @@larafim:git && git init -q && git add . && git commit -q -m \"Set up a fresh Laravel app\" && git branch -M {branch}"
+            "echo @@larafim:git && git init -q && (echo .env.larafim.bak>>.git\\info\\exclude || ver>nul) && git add . && git commit -q -m \"Set up a fresh Laravel app\" && git branch -M {branch}"
         )));
     }
     if extras.pest {
@@ -1568,22 +1787,12 @@ fn retry_key(key: &str) -> String {
 }
 
 /// Cria o projeto com `composer create-project` (e `npm install` + build
-/// nos starter kits), depois as etapas extras. A saída aparece ao vivo; no
-/// fim o projeto é importado.
+/// nos starter kits) ou, em Go e Rust, com a CLI do Laravel; depois, as etapas
+/// extras. A saída aparece ao vivo; no fim o projeto é importado.
 #[tauri::command]
 pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<String> {
-    let name = input.name.trim().to_lowercase();
-    let valid = larafim_core::safety::is_safe_component(&name)
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !valid {
-        return Err(t!("use só letras, números, - e _ no nome"));
-    }
-    let kit = LARAVEL_KITS.iter().find(|k| k.id == input.kit).ok_or_else(|| t!("starter kit desconhecido"))?;
-    let package = kit.package_for(input.teams).ok_or_else(|| t!("esse starter kit não tem a opção de times"))?;
-    if !kit.accepts(&input.php) {
-        return Err(t!("o Laravel mais novo precisa do PHP {a} a {b}", a = kit.php_min, b = kit.php_max));
-    }
-    let with_node = kit.with_node();
+    let name = project_name(&input.name, input.stack)?;
+    check_options(&input)?;
     if !input.root.is_dir() {
         return Err(t!("a pasta escolhida não existe"));
     }
@@ -1592,21 +1801,24 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
         return Err(t!("já existe uma pasta {name} ali", name = name));
     }
     let paths = app.state::<AppState>().paths.clone();
-    if !rphp::list_installed(&paths.php_dir()).iter().any(|p| p.minor == input.php) {
-        return Err(t!("o PHP {a} não está instalado", a = input.php));
-    }
-    if !larafim_runtimes::extras::composer_path(&paths).is_file() {
-        return Err(t!("o Composer ainda não foi baixado (instale um PHP pelo Larafim)"));
-    }
-    if with_node && larafim_runtimes::node::list_installed(&paths.node_dir()).is_empty() {
-        return Err(t!("os starter kits precisam do Node.js: instale em Configurações › Node.js"));
-    }
+    let (command, with_node) = match input.stack.compiled() {
+        Some(kind) => {
+            let missing = missing_for(&paths, input.stack, &input.database);
+            if !missing.is_empty() {
+                let names = missing.iter().map(|m| m.label).collect::<Vec<_>>().join(", ");
+                return Err(t!("falta instalar: {names}", names = names));
+            }
+            (cli_command(kind, &name), false)
+        }
+        None => php_command(&app, &input, &name)?,
+    };
     let branch = if input.extras.git { git_branch_or_error()? } else { String::new() };
     // Os atalhos (php, composer, npm) escolhem as versões; LARAFIM_PHP fixa o PHP.
     crate::terminal::ensure_shims(&app)?;
     let key = laravel_key(&target);
     let job = CreateJob {
         path: target.clone(),
+        stack: input.stack,
         php: input.php.clone(),
         database: input.database.clone(),
         ui_key: key.clone(),
@@ -1626,13 +1838,35 @@ pub async fn laravel_create(app: AppHandle, input: NewLaravel) -> CmdResult<Stri
         }
         creating.insert(key.clone(), job.clone());
     }
-    let started = start_create(&app, &key, &input.root, create_command(package, &name, with_node), &job);
+    let started = start_create(&app, &key, &input.root, command, &job);
     if let Err(e) = started {
         app.state::<ToolsState>().creating.lock().unwrap().remove(&key);
         return Err(e);
     }
-    tracing::info!(name, kit = kit.id, teams = input.teams, extras = ?input.extras, package, "criando projeto Laravel");
+    tracing::info!(name, stack = ?input.stack, kit = input.kit, teams = input.teams, extras = ?input.extras, "criando projeto Laravel");
     Ok(key)
+}
+
+/// Confere o que o projeto PHP precisa. Devolve o comando e se ele usa o Node.
+fn php_command(app: &AppHandle, input: &NewLaravel, name: &str) -> CmdResult<(String, bool)> {
+    let kit = LARAVEL_KITS.iter().find(|k| Some(k.id) == input.kit.as_deref()).ok_or_else(|| t!("starter kit desconhecido"))?;
+    let package = kit.package_for(input.teams).ok_or_else(|| t!("esse starter kit não tem a opção de times"))?;
+    let php = input.php.as_deref().unwrap_or_default();
+    if !kit.accepts(php) {
+        return Err(t!("o Laravel mais novo precisa do PHP {a} a {b}", a = kit.php_min, b = kit.php_max));
+    }
+    let paths = app.state::<AppState>().paths.clone();
+    if !rphp::list_installed(&paths.php_dir()).iter().any(|p| p.minor == php) {
+        return Err(t!("o PHP {a} não está instalado", a = php));
+    }
+    if !larafim_runtimes::extras::composer_path(&paths).is_file() {
+        return Err(t!("o Composer ainda não foi baixado (instale um PHP pelo Larafim)"));
+    }
+    let with_node = kit.with_node();
+    if with_node && larafim_runtimes::node::list_installed(&paths.node_dir()).is_empty() {
+        return Err(t!("os starter kits precisam do Node.js: instale em Configurações › Node.js"));
+    }
+    Ok((create_command(package, name, with_node), with_node))
 }
 
 pub(crate) fn laravel_key(target: &Path) -> String {
@@ -1656,7 +1890,6 @@ pub(crate) fn laravel_task_progress(app: &AppHandle, target: &str) -> Option<ser
 fn start_create(app: &AppHandle, key: &str, cwd: &Path, command: String, job: &CreateJob) -> CmdResult<()> {
     let paths = app.state::<AppState>().paths.clone();
     let mut env = vec![
-        ("LARAFIM_PHP".into(), job.php.clone()),
         ("COMPOSER_NO_INTERACTION".into(), "1".into()),
         // O Pest pergunta se quer apoiar o projeto; aqui não há quem responda.
         ("PEST_NO_SUPPORT".into(), "true".into()),
@@ -1664,13 +1897,16 @@ fn start_create(app: &AppHandle, key: &str, cwd: &Path, command: String, job: &C
         // roda dentro de um assistente de IA, e o `pest --drift` recusa os extras.
         ("PAO_DISABLE".into(), "1".into()),
     ];
+    if let Some(php) = &job.php {
+        env.push(("LARAFIM_PHP".into(), php.clone()));
+    }
     if job.retried {
         // Menos downloads simultâneos: menos chance de o antivírus travar um zip.
         env.push(("COMPOSER_MAX_PARALLEL_HTTP".into(), "4".into()));
     }
     app.state::<ServerState>()
         .dev
-        .start(DevSpec { key: key.to_string(), cwd: cwd.to_path_buf(), command, node_dir: paths.bin_dir(), env })
+        .start(DevSpec { key: key.to_string(), cwd: cwd.to_path_buf(), command, node_dir: paths.bin_dir(), env, fixed_port: None })
         .map_err(|e| e.to_string())
 }
 
@@ -1698,6 +1934,8 @@ struct Created {
     error: Option<String>,
     /// Criado, mas uma etapa extra (Git, Pest, Boost) falhou.
     warning: Option<String>,
+    /// Se falhou: ficou uma pasta incompleta?
+    folder_exists: bool,
 }
 
 /// Chamado quando um processo termina: se era uma criação, segue para a
@@ -1725,7 +1963,11 @@ pub fn on_process_exit(app: &AppHandle, key: &str, code: Option<i32>) {
                 }
             }
         }
-        if code != Some(0) || !job.path.join("artisan").is_file() {
+        let created = match job.stack.compiled() {
+            Some(kind) => compiled_kind(&job.path) == Some(kind),
+            None => job.path.join("artisan").is_file(),
+        };
+        if code != Some(0) || !created {
             let error = match code {
                 Some(c) => t!("a criação falhou (código {c}). Veja a saída.", c = c),
                 None => t!("a criação foi interrompida. Veja a saída."),
@@ -1781,7 +2023,7 @@ fn continue_setup(app: &AppHandle, mut job: CreateJob) {
 }
 
 /// Fim: importa o projeto (se deu certo) e avisa a interface.
-fn finish(app: &AppHandle, job: CreateJob, outcome: Result<(), String>) {
+fn finish(app: &AppHandle, mut job: CreateJob, outcome: Result<(), String>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
@@ -1793,13 +2035,16 @@ fn finish(app: &AppHandle, job: CreateJob, outcome: Result<(), String>) {
                     store.import(&job.path).map_err(|e| e.to_string())?;
                 }
                 if let Some(p) = store.projects.iter_mut().find(|p| same_path(&p.path, &job.path)) {
-                    p.php = Some(job.php.clone());
+                    p.php = job.php.clone();
                 }
                 store.save(&state.paths.projects_file()).map_err(|e| e.to_string())?;
             }
             notify_projects(&app);
-            if job.database == "mariadb" {
-                crate::services::apply_db(&app, &job.path, "mariadb").await?;
+            // Daqui em diante o projeto já existe: uma falha vira aviso.
+            if let Err(e) = setup_database(&app, &job).await {
+                tracing::warn!(error = e, "banco do projeto novo não ficou pronto");
+                let text = t!("O projeto foi criado, mas o banco não ficou pronto: {e}", e = e);
+                job.warning = Some(job.warning.take().map_or(text.clone(), |w| format!("{w} {text}")));
             }
             Ok(())
         }
@@ -1813,9 +2058,25 @@ fn finish(app: &AppHandle, job: CreateJob, outcome: Result<(), String>) {
                 cancelled: job.cancelled,
                 error: result.err(),
                 warning: job.warning.clone(),
+                folder_exists: job.path.exists(),
             },
         );
     });
+}
+
+/// Banco escolhido na criação, com as migrations: sessão, cache e fila usam o
+/// banco por padrão. No PHP, o Composer só migrou o SQLite, não este banco.
+async fn setup_database(app: &AppHandle, job: &CreateJob) -> Result<(), String> {
+    if !["mariadb", "postgres"].contains(&job.database.as_str()) {
+        return Ok(());
+    }
+    crate::services::apply_db(app, &job.path, &job.database).await?;
+    let run = project_run(app.clone(), job.path.clone(), "artisan".into(), "migrate".into()).await?;
+    if !run.ok {
+        let last = run.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+        return Err(last.trim().chars().take(300).collect());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1875,6 +2136,44 @@ mod tests {
     }
 
     #[test]
+    fn hostile_names_never_reach_the_shell() {
+        for stack in [Stack::Php, Stack::Go, Stack::Rust] {
+            for bad in ["", "-x", "--php", "..", "../x", "a b", "a\"b", "a&calc", "a|b", "%PATH%", "a^b", "a\r\nb", "a;b", "<script>", "con", "nul", "a.b", "ação"] {
+                assert!(project_name(bad, stack).is_err(), "{stack:?} {bad:?}");
+            }
+            assert_eq!(project_name(" Minha-Loja_2 ", stack).unwrap(), "minha-loja_2");
+        }
+        assert!(project_name("1loja", Stack::Php).is_ok());
+        assert!(project_name("1loja", Stack::Go).is_err() && project_name("_loja", Stack::Rust).is_err());
+        assert!(project_name("deps", Stack::Rust).is_err() && project_name("deps", Stack::Go).is_ok());
+        assert_eq!(cli_command(ProjectKind::LaravelGo, "loja"), "laravel new \"loja\" --go");
+        assert_eq!(cli_command(ProjectKind::LaravelRust, "loja"), "laravel new \"loja\" --rust");
+    }
+
+    #[test]
+    fn options_match_the_stack() {
+        let input = |json: serde_json::Value| {
+            let mut all = serde_json::json!({ "name": "loja", "root": "C:\\www" });
+            all.as_object_mut().unwrap().extend(json.as_object().unwrap().clone());
+            check_options(&serde_json::from_value(all).unwrap())
+        };
+        // Sem `stack` (chamadas antigas) = PHP.
+        assert!(input(serde_json::json!({ "php": "8.5", "kit": "react", "teams": true, "database": "sqlite", "pest": true })).is_ok());
+        assert!(input(serde_json::json!({ "stack": "go", "database": "postgres", "git": true })).is_ok());
+        assert!(input(serde_json::json!({ "stack": "rust", "database": "none" })).is_ok());
+        for bad in [
+            serde_json::json!({ "php": "8.5", "kit": "none", "database": "postgres" }),
+            serde_json::json!({ "stack": "go", "database": "sqlite" }),
+            serde_json::json!({ "stack": "go", "database": "external:x" }),
+            serde_json::json!({ "stack": "go", "database": "none", "php": "8.5" }),
+            serde_json::json!({ "stack": "rust", "database": "none", "kit": "react" }),
+            serde_json::json!({ "stack": "rust", "database": "none", "boost": true }),
+        ] {
+            assert!(input(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn setup_stages_follow_laravel_new() {
         let none = Extras::default();
         assert!(setup_stages(none, true, "main").is_empty());
@@ -1883,6 +2182,7 @@ mod tests {
         let s = setup_stages(all, true, "main");
         let runs: Vec<&str> = s.iter().filter_map(|x| if let Stage::Run(c) = x { Some(c.as_str()) } else { None }).collect();
         assert!(runs[0].starts_with("echo @@larafim:git && git init -q") && runs[0].ends_with("git branch -M main"));
+        assert!(runs[0].contains(".env.larafim.bak>>.git\\info\\exclude"));
         assert!(runs[1].starts_with("echo @@larafim:pest") && runs[1].contains("pest --drift"));
         assert!(runs[2].contains("pint tests") && runs[2].contains("Install Pest"));
         assert!(runs[3].starts_with("echo @@larafim:boost") && runs[3].contains("\"laravel/boost:^2.2\""));

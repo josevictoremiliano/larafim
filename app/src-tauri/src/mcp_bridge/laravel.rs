@@ -14,8 +14,14 @@ use super::{ToolError, ToolResult, Tools};
 struct Create {
     name: String,
     root: PathBuf,
-    php: String,
-    kit: String,
+    /// Linguagem do projeto. Sem ela, PHP.
+    #[serde(default)]
+    stack: crate::tools::Stack,
+    /// Versão do PHP; obrigatória e só aceita em projetos PHP.
+    php: Option<String>,
+    /// Starter kit de `laravel_kits`; obrigatório e só aceito em projetos PHP.
+    kit: Option<String>,
+    /// PHP: `sqlite` ou `mariadb`. Go e Rust: `postgres` (cria o banco e roda as migrations) ou `none`.
     database: Database,
     #[serde(default)]
     teams: bool,
@@ -33,6 +39,8 @@ struct Create {
 enum Database {
     Sqlite,
     Mariadb,
+    Postgres,
+    None,
 }
 
 impl Create {
@@ -80,8 +88,8 @@ async fn create(app: AppHandle, args: Create) -> ToolResult {
     let _subscription = Subscription(app.clone(), event);
     let path = args.path();
     let input = crate::tools::NewLaravel {
-        name: args.name, root: args.root, php: args.php, kit: args.kit, teams: args.teams,
-        database: match args.database { Database::Sqlite => "sqlite", Database::Mariadb => "mariadb" }.into(),
+        name: args.name, root: args.root, stack: args.stack, php: args.php, kit: args.kit, teams: args.teams,
+        database: match args.database { Database::Sqlite => "sqlite", Database::Mariadb => "mariadb", Database::Postgres => "postgres", Database::None => "none" }.into(),
         extras: crate::tools::Extras { git: args.git, pest: args.pest, boost: args.boost },
     };
     crate::tools::laravel_create(app.clone(), input).await
@@ -104,7 +112,7 @@ async fn create(app: AppHandle, args: Create) -> ToolResult {
 pub(super) fn register(tools: &mut Tools) {
     tools.add_cancellable_task(
         "laravel_create", "Criar projeto Laravel",
-        "Cria um projeto Laravel com o mesmo instalador da interface e retorna uma tarefa acompanhável.",
+        "Cria um projeto Laravel em PHP, Go ou Rust com o mesmo instalador da interface e retorna uma tarefa acompanhável.",
         target, cancel, create,
     );
 }

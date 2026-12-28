@@ -36,6 +36,8 @@ Laragon:
   servidor de desenvolvimento do Node.
 - **Serviços sob demanda.** MariaDB, PostgreSQL, Mailpit (caixa de e-mails local), storage S3
   (RustFS) e Adminer. Ficam desligados e só sobem quando um projeto precisa.
+- **Laravel Go e Laravel Rust** (em beta). Cria e abre projetos das duas versões, com banco, Redis e
+  comandos no painel, e instala o Go para você.
 - **`.env` sem medo.** Ao ligar um serviço num projeto, o Larafim mostra o que vai mudar no `.env`,
   guarda uma cópia e permite desfazer.
 - **Terminal certo.** `php` e `composer` usam, em qualquer terminal, a versão do projeto da pasta
@@ -73,7 +75,7 @@ domínios no arquivo `hosts`. A versão da Microsoft Store não pede: nela os en
 
 | | |
 |---|---|
-| **Usar o Larafim** | [Instalação](docs/guia/instalacao.md) · [Primeiros passos](docs/guia/primeiros-passos.md) · [Projetos](docs/guia/projetos.md) · [PHP e Node](docs/guia/php-e-node.md) · [Serviços e bancos](docs/guia/servicos.md) · [Ferramentas](docs/guia/ferramentas.md) · [HTTPS e domínios](docs/guia/https-e-dominios.md) · [Terminal](docs/guia/terminal.md) · [Problemas comuns](docs/guia/problemas-comuns.md) |
+| **Usar o Larafim** | [Instalação](docs/guia/instalacao.md) · [Primeiros passos](docs/guia/primeiros-passos.md) · [Projetos](docs/guia/projetos.md) · [PHP e Node](docs/guia/php-e-node.md) · [Laravel Go e Rust](docs/guia/laravel-go-e-rust.md) · [Serviços e bancos](docs/guia/servicos.md) · [Ferramentas](docs/guia/ferramentas.md) · [HTTPS e domínios](docs/guia/https-e-dominios.md) · [Terminal](docs/guia/terminal.md) · [Problemas comuns](docs/guia/problemas-comuns.md) |
 | **Desenvolver** | [Arquitetura](docs/desenvolvimento/arquitetura.md) · [Compilar e testar](docs/desenvolvimento/compilar-e-testar.md) · [Traduções](docs/desenvolvimento/traducoes.md) · [Publicar uma versão](docs/desenvolvimento/publicar-versao.md) |
 | **Segurança** | [Modelo de segurança e proteções](docs/seguranca.md) · [Como reportar uma falha](SECURITY.md) |
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { plural, t } from "../lib/i18n.svelte";
-  import { api, kindLabel, projectUrl } from "../lib/api";
+  import { api, isCompiled, kindLabel, projectUrl, usesPhp } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import { confirm, php, type PhpMatch } from "../lib/php";
   import { projectsApi, slugDomain, toConfig, type Project, type ProjectConfig, type ProjectsOverview, type Workspace } from "../lib/projects";
@@ -219,7 +219,7 @@
     if (!p) return;
     domain = p.domain;
     nodeCommand = p.node_command ?? "";
-    if (p.kind !== "node" && p.status !== "missing") {
+    if (usesPhp(p.kind) && p.status !== "missing") {
       php
         .match(p.php_request, p.php_pin)
         .then((m) => {
@@ -354,7 +354,7 @@
   const envSummary = $derived.by(() => {
     if (!project) return "";
     const parts: string[] = [];
-    if (project.kind !== "node" && match?.installed) parts.push(`PHP ${match.installed}`);
+    if (usesPhp(project.kind) && match?.installed) parts.push(`PHP ${match.installed}`);
     const node = project.node_pin ?? project.node_request;
     if (project.has_node && node) parts.push(`Node ${node}`);
     return parts.join(" · ");
@@ -494,6 +494,10 @@
                 <button class="btn" onclick={() => api.openSettings("node")}>
                   {serverError.suggest ? t("Instalar Node {v}", { v: serverError.suggest }) : t("Instalar Node.js")}
                 </button>
+              {:else if serverError.code === "no_toolchain"}
+                <button class="btn" onclick={() => api.openSettings("toolchain")}>
+                  {project.kind === "laravel-go" ? t("Instalar o Go") : t("Ver o que falta")}
+                </button>
               {:else if serverError.code === "no_php"}
                 <button class="btn" onclick={() => api.openSettings("php")}>
                   {serverError.suggest ? t("Instalar PHP {v}", { v: serverError.suggest }) : t("Instalar PHP")}
@@ -505,11 +509,11 @@
       {/if}
     {/if}
 
-    {#if imported && (project.kind !== "node" || project.has_node)}
+    {#if imported && (usesPhp(project.kind) || isCompiled(project.kind) || project.has_node)}
       <div class="section">
         <div class="section-title">
           <Glyph name="flash" size={14} />
-          {project.kind === "laravel" ? t("Ações rápidas do Laravel") : t("Ações rápidas")}
+          {project.kind === "laravel" || isCompiled(project.kind) ? t("Ações rápidas do Laravel") : t("Ações rápidas")}
         </div>
         <QuickActions {project} />
       </div>
@@ -521,7 +525,7 @@
         <div class="field">
           <span>{t("Tipo")}</span>
           <span class="value">
-            {kindLabel[project.kind]}{project.kind !== "node" && project.has_node ? " + Node" : ""}{workspace ? ` · ${t("monorepo")}` : ""}
+            {kindLabel[project.kind]}{usesPhp(project.kind) && project.has_node ? " + Node" : ""}{workspace ? ` · ${t("monorepo")}` : ""}
           </span>
         </div>
 
@@ -541,7 +545,7 @@
           </label>
         {/if}
 
-        {#if project.kind !== "node"}
+        {#if usesPhp(project.kind)}
           <div class="field">
             <span>{t("Versão do PHP")}</span>
             <div class="select">
@@ -597,17 +601,19 @@
           </div>
         {/if}
 
-        {#if project.has_node}
-          <div class="field">
-            <span>{t("Servidor do Node")}</span>
-            <Toggle
-              label={t("Rodar o servidor de desenvolvimento do Node")}
-              checked={project.node_enabled}
-              disabled={!imported || saving}
-              onchange={(v) => save({ node: v, node_command: project.node_command ?? "npm run dev" })}
-            />
-          </div>
-          {#if imported && project.node_enabled}
+        {#if project.has_node || isCompiled(project.kind)}
+          {#if !isCompiled(project.kind)}
+            <div class="field">
+              <span>{t("Servidor do Node")}</span>
+              <Toggle
+                label={t("Rodar o servidor de desenvolvimento do Node")}
+                checked={project.node_enabled}
+                disabled={!imported || saving}
+                onchange={(v) => save({ node: v, node_command: project.node_command ?? "npm run dev" })}
+              />
+            </div>
+          {/if}
+          {#if imported && (project.node_enabled || isCompiled(project.kind))}
             <label class="field">
               <span>{t("Comando")}</span>
               <input
@@ -619,7 +625,7 @@
               />
             </label>
           {/if}
-          {#if imported}
+          {#if imported && project.has_node}
             <div class="field">
               <span>{t("Versão do Node")}</span>
               <div class="select">
@@ -640,8 +646,8 @@
           {#if project.node_request}
             <p class="caption hint">{t("Pedido pelo projeto: {v}", { v: project.node_request })}</p>
           {/if}
-          {#if imported && (project.kind === "node" || project.node_enabled)}
-            <DevPanel path={project.path} online={project.online} />
+          {#if imported && (!usesPhp(project.kind) || project.node_enabled)}
+            <DevPanel path={project.path} online={project.online} kind={project.kind} />
           {/if}
         {/if}
       </Collapsible>
@@ -673,9 +679,11 @@
       </Collapsible>
     {/if}
 
-    {#if imported && project.kind !== "node"}
+    {#if imported && (usesPhp(project.kind) || isCompiled(project.kind))}
       <Collapsible id="services" icon="server" title={t("Serviços")} summary={servicesSummary}>
         <DbPanel {project} />
+        <!-- E-mail e storage ainda não valem para o Laravel Go/Rust. -->
+        {#if usesPhp(project.kind)}
         <div class="field">
           <span>{t("E-mail")}</span>
           {#key mailKey}
@@ -708,7 +716,8 @@
             <Glyph name="openExternal" /> {t("Abrir painel do storage")}
           </button>
         {/if}
-        {#if project.kind === "laravel"}
+        {/if}
+        {#if project.kind === "laravel" || isCompiled(project.kind)}
           <div class="field">
             <span>Redis</span>
             {#key redisKey}
@@ -725,7 +734,7 @@
       </Collapsible>
     {/if}
 
-    {#if imported && project.kind === "laravel"}
+    {#if imported && (project.kind === "laravel" || isCompiled(project.kind))}
       <Collapsible id="workers" icon="apps" title={t("Workers")} summary={workersSummary}>
         <WorkersPanel {project} showTitle={false} />
       </Collapsible>

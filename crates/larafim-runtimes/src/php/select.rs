@@ -166,6 +166,7 @@ mod tests {
             queues: Vec::new(),
             queue_connection: None,
             queue_redis_env: None,
+            redis_db: None,
             docker: None,
             online: false,
         };

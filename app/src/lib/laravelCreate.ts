@@ -1,9 +1,12 @@
 // Progresso do "Novo projeto Laravel", lido da saída do Composer/npm.
 // O comando imprime marcadores (`@@larafim:npm`…) entre as etapas; o resto
 // vem das linhas do Composer ("Package operations: 110 installs", "- Installing …").
+// Em Go e Rust quem cria é a CLI do Laravel, que avisa quando cada etapa termina.
 // A saída é dado de fora: aqui só se procuram textos e números, nada vira HTML.
 
-export type StepId = "download" | "packages" | "configure" | "npm" | "build" | "git" | "pest" | "boost" | "register";
+import type { Stack } from "./tools";
+
+export type StepId = "download" | "packages" | "configure" | "npm" | "build" | "compile" | "git" | "pest" | "boost" | "register";
 export type StepState = "pending" | "active" | "done" | "failed";
 
 export interface Step {
@@ -17,8 +20,17 @@ export type Hint = "locked" | "network" | null;
 const MARK = "@@larafim:";
 
 /** Peso de cada etapa na barra (proporcional ao tempo típico) e tempo típico (s), para a barra andar nas etapas sem contagem. */
-const WEIGHT: Record<StepId, number> = { download: 6, packages: 34, configure: 5, npm: 15, build: 12, git: 2, pest: 14, boost: 8, register: 2 };
-const TYPICAL: Record<StepId, number> = { download: 20, packages: 60, configure: 10, npm: 45, build: 25, git: 4, pest: 50, boost: 30, register: 3 };
+const WEIGHT: Record<StepId, number> = { download: 6, packages: 34, configure: 5, npm: 15, build: 12, compile: 10, git: 2, pest: 14, boost: 8, register: 2 };
+const TYPICAL: Record<StepId, number> = { download: 20, packages: 60, configure: 10, npm: 45, build: 25, compile: 10, git: 4, pest: 50, boost: 30, register: 3 };
+
+/** O Rust compila todas as dependências na primeira vez: domina o tempo. */
+const RUST_COMPILE = { weight: 90, typical: 90 };
+
+/** Fim de cada etapa da CLI do Laravel → a que começa em seguida. */
+const CLI_DONE: [RegExp, StepId][] = [
+  [/^Starter app downloaded\b/, "npm"],
+  [/^npm dependencies installed\b/, "compile"],
+];
 
 /** Etapas que o usuário escolheu além da criação. */
 export interface Extras {
@@ -50,23 +62,28 @@ export class CreateProgress {
   /** Faixa (0–1) de cada etapa na barra. */
   private spans = new Map<StepId, [number, number]>();
 
-  constructor(withNode: boolean, extras: Extras = { git: false, pest: false, boost: false }, now = Date.now()) {
+  constructor(
+    withNode: boolean,
+    extras: Extras = { git: false, pest: false, boost: false },
+    private stack: Stack = "php",
+    now = Date.now(),
+  ) {
     // Mesma ordem do Rust (setup_stages): criação, npm, Git, Pest, Boost.
     this.order = [
       "download",
-      "packages",
-      "configure",
-      ...(withNode ? (["npm", "build"] as const) : []),
+      ...(stack === "php" ? (["packages", "configure"] as const) : (["npm", "compile"] as const)),
+      ...(stack === "php" && withNode ? (["npm", "build"] as const) : []),
       ...(extras.git ? (["git"] as const) : []),
       ...(extras.pest ? (["pest"] as const) : []),
       ...(extras.boost ? (["boost"] as const) : []),
       "register",
     ];
-    const sum = this.order.reduce((n, s) => n + WEIGHT[s], 0);
+    const weight = (s: StepId) => (s === "compile" && stack === "rust" ? RUST_COMPILE.weight : WEIGHT[s]);
+    const sum = this.order.reduce((n, s) => n + weight(s), 0);
     let at = 0;
     for (const s of this.order) {
-      this.spans.set(s, [at / sum, (at + WEIGHT[s]) / sum]);
-      at += WEIGHT[s];
+      this.spans.set(s, [at / sum, (at + weight(s)) / sum]);
+      at += weight(s);
     }
     this.since = now;
   }
@@ -99,6 +116,12 @@ export class CreateProgress {
     const line = raw.trim();
     if (/permission denied|access is denied|acesso negado|\bEPERM\b|\bEBUSY\b/i.test(line)) this.hint = "locked";
     else if (!this.hint && /could not resolve host|curl error 6|ENOTFOUND|getaddrinfo|connection timed out/i.test(line)) this.hint = "network";
+
+    if (this.stack !== "php") {
+      const next = CLI_DONE.find(([re]) => re.test(line));
+      if (next) this.go(next[1], now);
+      return raw;
+    }
 
     // Pest e Boost também rodam o Composer: só a criação conta pacotes.
     const ops = /^Package operations:\s*(\d+)\s+install/i.exec(line);
@@ -148,8 +171,9 @@ export class CreateProgress {
       f = this.installs > 0 ? 0.3 + 0.7 * (this.installs / this.total) : 0.3 * (this.downloads / this.total);
       f = Math.min(1, f);
     } else {
-      const secs = (now - this.since) / 1000;
-      f = 0.9 * (1 - Math.exp(-secs / TYPICAL[this.current]));
+      // O relógio da janela anda a cada 250 ms e pode estar atrás do início da etapa.
+      const secs = Math.max(0, now - this.since) / 1000;
+      f = 0.9 * (1 - Math.exp(-secs / (this.current === "compile" && this.stack === "rust" ? RUST_COMPILE.typical : TYPICAL[this.current])));
     }
     return a + (b - a) * f;
   }

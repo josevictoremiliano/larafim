@@ -41,6 +41,8 @@ export interface DbPreview {
   database: string | null;
   from_example: boolean;
   no_env: boolean;
+  /** O que impediria o projeto de usar o banco (driver que falta…). */
+  warnings: string[];
 }
 
 export interface Backup {
@@ -142,7 +144,9 @@ const mock = {
   configure: async (_version: string | null, _port: number) => {},
   dbPreview: async (_path: string, kind: DbKind, own: OwnDb | null = null): Promise<DbPreview> => ({
     diff:
-      kind === "mariadb"
+      _path.endsWith("api-rust")
+        ? [{ key: "DATABASE_URL", before: "postgres://postgres@127.0.0.1:5432/laravel", after: "postgres://postgres@127.0.0.1:5432/api_rust" }]
+        : kind === "mariadb"
         ? [
             { key: "DB_CONNECTION", before: "sqlite", after: "mariadb" },
             { key: "DB_HOST", before: null, after: "127.0.0.1" },
@@ -157,6 +161,7 @@ const mock = {
     database: kind.startsWith("mariadb") ? "loja_virtual" : null,
     from_example: false,
     no_env: false,
+    warnings: [],
   }),
   dbApply: async (_path: string, _kind: DbKind, _own: OwnDb | null = null) => {},
   suggestOwnPort: async (_path: string) => 3310,

@@ -63,6 +63,10 @@ pub struct ProjectConfig {
     /// Valores anteriores do `.env`, cifrados com a DPAPI antes de gravar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_redis_env: Option<String>,
+    /// Laravel Go/Rust: banco do Redis só deste projeto (a fila deles não leva
+    /// o nome do projeto na chave). Fica reservado mesmo depois de desligar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redis_db: Option<u16>,
     /// Docker Compose do projeto (arquivo, serviços, modo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<crate::docker::DockerConfig>,
@@ -300,6 +304,9 @@ impl ProjectsFile {
         if cfg.queue_connection.as_deref().is_some_and(|c| c != "redis") {
             return Err(Error::Invalid(crate::t!("conexão de fila desconhecida")));
         }
+        if cfg.redis_db.is_some_and(|db| !crate::compiled::REDIS_DBS.contains(&db)) {
+            return Err(Error::Invalid(crate::t!("banco do Redis inválido")));
+        }
         if let Some(docker) = &cfg.docker {
             docker.validate().map_err(Error::Invalid)?;
         }
@@ -407,7 +414,7 @@ fn default_config(d: &DetectedProject, domain: String) -> ProjectConfig {
         aliases: Vec::new(),
         php: None,
         docroot: d.docroot.clone(),
-        node: d.kind == ProjectKind::Node && d.node_command.is_some(),
+        node: d.kind.has_app_server() && d.node_command.is_some(),
         node_command: d.node_command.clone(),
         node_version: None,
         database: None,
@@ -420,6 +427,7 @@ fn default_config(d: &DetectedProject, domain: String) -> ProjectConfig {
         queues: Vec::new(),
         queue_connection: None,
         queue_redis_env: None,
+        redis_db: None,
         docker: None,
         online: false,
     }

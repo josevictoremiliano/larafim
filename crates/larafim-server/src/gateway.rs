@@ -23,6 +23,7 @@ use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 
 use crate::pages;
+use crate::proxy::Upstream;
 use crate::pool::{PhpRuntime, Pools};
 use crate::resolve::{Target, resolve};
 use crate::cgi;
@@ -44,6 +45,9 @@ pub struct Site {
     pub online: bool,
     /// Projeto Node: o gateway repassa tudo para o servidor de dev nessa porta.
     pub proxy: Option<crate::devserver::PortCell>,
+    /// Laravel Go/Rust: o programa atende direto, com o `Host` do navegador, e
+    /// fica fora do ar enquanto recompila.
+    pub compiled: bool,
     /// Porta do Laravel Reverb do projeto: WebSocket em `/app/...` vai para lá.
     /// Assim o navegador fala com o Reverb pelo mesmo domínio (e pelo HTTPS do
     /// gateway): numa página https, `ws://127.0.0.1` seria bloqueado.
@@ -202,13 +206,19 @@ async fn handle(req: Request<Incoming>, ctx: Arc<Ctx>, remote: SocketAddr) -> Re
     if let Some(port) = site.ws
         && is_reverb_socket(&req)
     {
-        return Ok(crate::proxy::forward(req, port, &host, secure).await);
+        return Ok(crate::proxy::forward(req, port, &host, secure, Upstream::Dev).await);
     }
 
     if let Some(cell) = &site.proxy {
         let port = *cell.lock().unwrap();
         return Ok(match port {
-            Some(port) => crate::proxy::forward(req, port, &host, secure).await,
+            Some(port) => {
+                let to = if site.compiled { Upstream::Compiled(&site.name) } else { Upstream::Dev };
+                crate::proxy::forward(req, port, &host, secure, to).await
+            }
+            None if site.compiled => {
+                html(StatusCode::SERVICE_UNAVAILABLE, pages::compiling(&site.name, req.method().is_safe()))
+            }
             None => html(StatusCode::SERVICE_UNAVAILABLE, pages::node_starting(&site.name)),
         });
     }

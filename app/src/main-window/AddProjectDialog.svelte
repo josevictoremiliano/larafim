@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
-  import { kindLabel, projectUrl } from "../lib/api";
+  import { isCompiled, kindLabel, projectUrl, usesPhp } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import { php, type PhpMatch } from "../lib/php";
   import { projectsApi, slugDomain, type FolderProposal, type ProjectsOverview } from "../lib/projects";
@@ -36,7 +36,7 @@
   const cleanDomain = $derived(slugDomain(domain));
 
   $effect(() => {
-    if (proposal.view_kind !== "node") {
+    if (usesPhp(proposal.view_kind)) {
       php.match(proposal.php_request, null).then((m) => (match = m)).catch(() => {});
     }
     dialog?.querySelector<HTMLInputElement>("input")?.focus();
@@ -90,7 +90,7 @@
           <strong>{name}</strong>
           <div class="caption mono" title={proposal.config.path}>{proposal.config.path}</div>
         </div>
-        <span class="kind">{kindLabel[proposal.view_kind]}{proposal.view_kind !== "node" && proposal.has_node ? " + Node" : ""}</span>
+        <span class="kind">{kindLabel[proposal.view_kind]}{usesPhp(proposal.view_kind) && proposal.has_node ? " + Node" : ""}</span>
       </div>
 
       {#if !proposal.recognized}
@@ -118,7 +118,7 @@
           <p class="caption preview">{t("Endereço:")} <span class="mono">{projectUrl(app.config, cleanDomain)}</span></p>
         {/if}
 
-        {#if proposal.view_kind !== "node"}
+        {#if usesPhp(proposal.view_kind)}
           <div class="row">
             <span>{t("Versão do PHP")}</span>
             <div class="select">
@@ -146,11 +146,13 @@
           </div>
         {/if}
 
-        {#if proposal.has_node}
-          <div class="row">
-            <span>{t("Servidor do Node")}</span>
-            <Toggle label={t("Rodar o servidor de desenvolvimento do Node")} checked={node} onchange={(v) => (node = v)} />
-          </div>
+        {#if proposal.has_node || isCompiled(proposal.view_kind)}
+          {#if !isCompiled(proposal.view_kind)}
+            <div class="row">
+              <span>{t("Servidor do Node")}</span>
+              <Toggle label={t("Rodar o servidor de desenvolvimento do Node")} checked={node} onchange={(v) => (node = v)} />
+            </div>
+          {/if}
           {#if node}
             <label class="row">
               <span>{t("Comando")}</span>

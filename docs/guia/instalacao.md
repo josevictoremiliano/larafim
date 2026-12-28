@@ -49,16 +49,17 @@ O instalador não tem assinatura digital de código (o certificado é pago). Por
 
 ## Onde ficam os dados
 
-Tudo o que o Larafim baixa e cria fica em `%LOCALAPPDATA%\Larafim`:
+Tudo o que o Larafim baixa e cria fica em `%LOCALAPPDATA%\Larafim` (o Go também
+[guarda arquivos fora dela](laravel-go-e-rust.md#espaço-em-disco)):
 
 | Pasta | Conteúdo |
 |---|---|
 | `config.toml` | Preferências |
 | `projects.toml` | Projetos importados e a configuração de cada um |
-| `runtimes\` | PHP, Node, MariaDB, PostgreSQL, Mailpit, RustFS, Composer, Adminer |
+| `runtimes\` | PHP, Node, Go, CLI do Laravel, MariaDB, PostgreSQL, Mailpit, RustFS, Composer, Adminer |
 | `data\` | Bancos de dados, storage S3, caixa do Mailpit, certificados locais |
 | `backups\` | Backups de banco por projeto |
-| `bin\` | Atalhos `php`/`composer`/`node` do terminal |
+| `bin\` | Atalhos `php`/`composer`/`node` do terminal (e `go`/`laravel`, se instalados) |
 | `logs\` | Logs do próprio Larafim |
 
 **Nada é gravado dentro dos seus projetos**, exceto quando você pede. Por exemplo, ao aplicar um

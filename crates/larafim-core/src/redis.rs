@@ -63,7 +63,9 @@ pub fn remember_env(text: &str, changes: &[EnvChange], saved: &mut EnvSnapshot) 
 
 pub fn restore_env(saved: &EnvSnapshot) -> Vec<EnvChange> {
     // Uma cópia guardada só pode repor as chaves que o Redis gerencia.
-    env_changes(DEFAULT_PORT).into_iter().filter_map(|ch| {
+    let mut managed = env_changes(DEFAULT_PORT);
+    managed.extend(crate::compiled::redis_changes(DEFAULT_PORT, 2).into_iter().filter(|ch| ch.key != "QUEUE_CONNECTION"));
+    managed.into_iter().filter_map(|ch| {
         saved.get(&ch.key).map(|value| EnvChange::restore(&ch.key, value.clone()))
     }).collect()
 }

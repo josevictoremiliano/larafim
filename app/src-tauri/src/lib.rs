@@ -5,6 +5,7 @@
 //! ícone da bandeja e recria a janela quando a pessoa pede.
 
 mod commands;
+mod compiled;
 mod diagnostics;
 mod mcp_bridge;
 mod mcp_settings;
@@ -28,6 +29,7 @@ mod s3;
 mod service_info;
 mod services;
 mod terminal;
+mod toolchain;
 mod tools;
 mod tray;
 mod tray_panel;
@@ -107,6 +109,7 @@ pub fn run() {
         .manage(AppState { paths, config: Mutex::new(config), projects: Mutex::new(projects) })
         .manage(php::PhpState::default())
         .manage(node::NodeState::default())
+        .manage(toolchain::ToolchainState::default())
         .manage(server::ServerState::new())
         .manage(services::ServicesState::default())
         .manage(pg::PgState::default())
@@ -229,6 +232,7 @@ pub fn run() {
             tools::xdebug_set,
             tools::project_run,
             tools::laravel_kits,
+            tools::laravel_missing,
             tools::laravel_create,
             tools::laravel_cancel,
             node_create::node_create_info,
@@ -262,6 +266,11 @@ pub fn run() {
             node::node_cancel,
             node::node_remove,
             node::node_installed,
+            toolchain::toolchain_overview,
+            toolchain::toolchain_install,
+            toolchain::toolchain_cancel,
+            toolchain::toolchain_remove,
+            toolchain::toolchain_help,
             terminal::terminal_status,
             terminal::install_shims,
             terminal::set_shims_in_path,

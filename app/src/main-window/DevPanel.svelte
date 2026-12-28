@@ -1,12 +1,13 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
-  import { onEvent } from "../lib/api";
+  import { isCompiled, kindLabel, onEvent, type ProjectKind } from "../lib/api";
   import Glyph from "../lib/Glyph.svelte";
   import { devKey, nodeApi, type DevLog, type DevStatus } from "../lib/node";
   import { asServerError } from "../lib/server";
 
-  // Status e saída ao vivo do servidor de desenvolvimento do Node de um projeto.
-  let { path, online }: { path: string; online: boolean } = $props();
+  // Status e saída ao vivo do servidor de desenvolvimento do Node (ou do
+  // Laravel Go/Rust) de um projeto.
+  let { path, online, kind }: { path: string; online: boolean; kind: ProjectKind } = $props();
 
   let status = $state<DevStatus | null>(null);
   let logs = $state<string[]>([]);
@@ -51,7 +52,7 @@
 
   const label = $derived.by(() => {
     if (!status) return online ? t("Não iniciado") : t("Desligado (liga junto com o projeto)");
-    if (status.state === "starting") return t("Iniciando…");
+    if (status.state === "starting") return isCompiled(kind) ? t("Compilando…") : t("Iniciando…");
     if (status.state === "running") return t("Rodando em localhost:{port}", { port: status.port ?? "" });
     return status.exit_code === null ? t("Parado") : t("Parou (código {code})", { code: status.exit_code });
   });
@@ -61,11 +62,11 @@
   <div class="head">
     <span class="dot" class:on={status?.state === "running"} class:busy={status?.state === "starting"} class:bad={status?.state === "exited" && online}></span>
     <div class="text">
-      <strong>{t("Node")}</strong>
+      <strong>{isCompiled(kind) ? kindLabel[kind] : t("Node")}</strong>
       <span class="caption" title={status?.command}>{label}</span>
     </div>
     {#if online}
-      <button class="btn subtle icon" title={t("Reiniciar o servidor do Node")} onclick={restart}><Glyph name="refresh" /></button>
+      <button class="btn subtle icon" title={isCompiled(kind) ? t("Reiniciar o servidor") : t("Reiniciar o servidor do Node")} onclick={restart}><Glyph name="refresh" /></button>
     {/if}
     <button
       class="btn subtle icon"

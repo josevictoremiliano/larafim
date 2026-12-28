@@ -30,6 +30,8 @@ Larafim is a lightweight, native-looking Windows 11 tray app that sets up local 
   project's Node dev server.
 - **On-demand services.** MariaDB, PostgreSQL, Mailpit (local inbox), S3 storage (RustFS) and
   Adminer. They stay off until a project needs them.
+- **Laravel Go and Laravel Rust** (in beta). Creates and opens projects for both versions, with database,
+  Redis and commands in the panel, and installs Go for you.
 - **Safe `.env` edits.** Larafim shows what will change, keeps a backup and lets you undo.
 - **The right CLI.** `php` and `composer` use the project's version of the current folder, in any
   terminal.

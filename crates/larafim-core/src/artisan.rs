@@ -59,6 +59,18 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
 pub fn artisan_args(text: &str) -> Result<Vec<String>, String> {
     let text = text.trim();
     let text = text.strip_prefix("php artisan ").or_else(|| text.strip_prefix("artisan ")).unwrap_or(text);
+    command_args(text)
+}
+
+/// O mesmo para o Laravel Go/Rust, onde o comando vai para o próprio programa
+/// (aceita colado do terminal: `laravel migrate`, `cargo run -- migrate`).
+pub fn app_args(text: &str) -> Result<Vec<String>, String> {
+    let text = text.trim();
+    let text = ["laravel ", "go run . ", "cargo run -- "].iter().find_map(|p| text.strip_prefix(p)).unwrap_or(text);
+    command_args(text)
+}
+
+fn command_args(text: &str) -> Result<Vec<String>, String> {
     let args = split_args(text)?;
     let Some(name) = args.first() else { return Err(crate::t!("digite um comando do artisan")) };
     // O primeiro argumento é o nome do comando, nunca uma opção (`--env=...`
@@ -103,6 +115,16 @@ mod tests {
         assert_eq!(artisan_args("php artisan optimize:clear").unwrap(), ["optimize:clear"]);
         assert_eq!(artisan_args("cache:clear").unwrap(), ["cache:clear"]);
         assert!(artisan_args("   ").is_err());
+    }
+
+    #[test]
+    fn compiled_apps_take_the_same_commands() {
+        for text in ["migrate --seed", "laravel migrate --seed", "go run . migrate --seed", "cargo run -- migrate --seed"] {
+            assert_eq!(app_args(text).unwrap(), ["migrate", "--seed"], "{text}");
+        }
+        for bad in ["serve", "laravel reverb:start", "cargo run -- --help", "a;b", "migrate\nx"] {
+            assert!(app_args(bad).is_err(), "{bad:?}");
+        }
     }
 
     // ---------- Entrada hostil ----------

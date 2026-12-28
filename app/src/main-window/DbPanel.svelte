@@ -3,7 +3,7 @@
   import Glyph from "../lib/Glyph.svelte";
   import { confirm } from "../lib/php";
   import type { Project } from "../lib/projects";
-  import { onEvent } from "../lib/api";
+  import { isCompiled, onEvent } from "../lib/api";
   import {
     services,
     type Backup,
@@ -62,6 +62,8 @@
     if (preview?.kind !== "mariadb-own") return;
     preview = { kind: "mariadb-own", data: await services.dbPreview(project.path, "mariadb-own", own) };
   }
+  /** Laravel Go/Rust: `DATABASE_URL`, sem extensões do PHP. */
+  const compiled = $derived(isCompiled(project.kind));
   const dbName = $derived(project.domain.replace(/[^a-z0-9]/gi, "_").toLowerCase());
 
   async function loadExtras() {
@@ -281,7 +283,7 @@
           </p>
         {:else if preview.kind === "postgres"}
           <p class="caption">
-            {t("O banco")} <span class="mono">{preview.data.database}</span> {t("será criado no PostgreSQL do Larafim (se ainda não existir), e as extensões")} <span class="mono">pgsql</span> {t("e")} <span class="mono">pdo_pgsql</span> {t("serão ligadas no PHP do projeto.")}
+            {t("O banco")} <span class="mono">{preview.data.database}</span> {#if compiled}{t("será criado no PostgreSQL do Larafim (se ainda não existir).")}{:else}{t("será criado no PostgreSQL do Larafim (se ainda não existir), e as extensões")} <span class="mono">pgsql</span> {t("e")} <span class="mono">pdo_pgsql</span> {t("serão ligadas no PHP do projeto.")}{/if}
           </p>
         {:else if preview.kind === "mariadb-own"}
           <p class="caption">
@@ -302,16 +304,21 @@
             </label>
           </div>
           <p class="caption">{t("Outras versões podem ser instaladas em Configurações › Serviços.")}</p>
+        {:else if compiled}
+          <p class="caption">{t("O arquivo do SQLite será criado na pasta storage do projeto. Se o .env já apontar para um, ele continua valendo.")}</p>
         {:else}
           <p class="caption">{t("O arquivo")} <span class="mono">database\database.sqlite</span> {t("será criado se não existir.")}</p>
         {/if}
+        {#each preview.data.warnings as w (w)}
+          <p class="caption err">{w}</p>
+        {/each}
         {#if preview.data.no_env}
           <p class="caption">{t("O projeto não tem .env: nada será escrito nele.")}</p>
         {:else}
           {#if preview.data.from_example}
             <p class="caption">{t("O .env será criado a partir do .env.example.")}</p>
           {/if}
-          <div class="diff card">
+          <div class="diff card" class:long={compiled}>
             {#each preview.data.diff as d (d.key)}
               <div class="d mono">
                 <span class="k">{d.key}</span>
@@ -475,6 +482,14 @@
     color: var(--accent-text);
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* DATABASE_URL: o que muda costuma estar no fim, então quebra em vez de cortar. */
+  .long .d {
+    grid-template-columns: 100px 1fr 12px 1fr;
+  }
+  .long .before,
+  .long .after {
+    overflow-wrap: anywhere;
   }
   .footer {
     display: grid;

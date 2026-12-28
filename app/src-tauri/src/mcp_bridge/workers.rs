@@ -96,13 +96,23 @@ async fn queues_get(app: AppHandle, args: Project) -> ToolResult {
     Ok(json!({ "queues": config.queues }))
 }
 
+/// Laravel Go/Rust não tem Composer, Predis nem filas geridas pelo Larafim.
+fn php_only(path: &std::path::Path) -> Result<(), ToolError> {
+    if larafim_core::projects::compiled_kind(path).is_some() {
+        return Err(ToolError::new("not_supported", larafim_core::t!("esta operação só vale para projetos Laravel em PHP")));
+    }
+    Ok(())
+}
+
 async fn queues_discover(app: AppHandle, args: Project) -> ToolResult {
     let path = registered_path(&app, &args.project_id)?;
+    php_only(&path)?;
     Ok(json!({ "queues": crate::tools::queues_discover(app, path).await.map_err(error)? }))
 }
 
 async fn queues_set(app: AppHandle, args: QueueArgs) -> ToolResult {
     let path = registered_path(&app, &args.project_id)?;
+    php_only(&path)?;
     if args.queues.iter().any(|name| name.contains(',')) {
         return Err(ToolError::new("invalid_input", "Informe cada nome de fila em um item separado."));
     }
@@ -145,6 +155,7 @@ fn composer_snapshot(path: &std::path::Path) -> Result<Vec<Option<Vec<u8>>>, Too
 
 async fn predis_preview(app: AppHandle, args: Project) -> ToolResult {
     let path = registered_path(&app, &args.project_id)?;
+    php_only(&path)?;
     let guard = crate::project_env::lock(&path).await.map_err(error)?;
     let snapshot = composer_snapshot(guard.path())?;
     if snapshot[0].is_none() { return Err(ToolError::new("not_found", "composer.json não encontrado.")); }
@@ -159,6 +170,24 @@ async fn predis_install(app: AppHandle, args: ConfirmProject) -> ToolResult {
     super::confirmations::consume(&app, &args.confirmation_token, "predis_install", &target(&path), &snapshot)?;
     crate::redis::project_install_predis_locked(app, &guard).await.map_err(|_| ToolError::new("command_failed", "A instalação falhou. Consulte o Larafim."))?;
     output(())
+}
+
+/// Itens da raiz que entram no programa de um projeto Laravel Go/Rust. As
+/// dependências baixadas ficam de fora (`go.sum` e `Cargo.lock` as fixam).
+fn compiled_sources(path: &std::path::Path) -> Result<Vec<String>, ToolError> {
+    const SKIP: &[&str] = &["node_modules", "vendor", "target", "public", "storage", "tests", "package-lock.json"];
+    let entries = std::fs::read_dir(path).map_err(|_| ToolError::new("error", "Não foi possível verificar a pasta do projeto."))?;
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            let lower = n.to_lowercase();
+            !SKIP.contains(&lower.as_str()) && !lower.ends_with(".exe") && !lower.ends_with(".exe~") && !lower.ends_with(".md")
+                && (!lower.starts_with('.') || lower == ".env" || lower == ".cargo")
+        })
+        .collect();
+    names.sort();
+    Ok(names)
 }
 
 // A prévia fica vinculada ao conte?do, sem devolver arquivos ou credenciais ao cliente.
@@ -177,6 +206,8 @@ fn operation_snapshot(app: &AppHandle, path: &std::path::Path, seed: bool) -> Re
                 .map_err(|_| ToolError::new("error", "Não foi possível verificar a pasta do projeto."))?;
             entries.sort();
             files.push((relative.to_path_buf(), None));
+            // `bootstrap/ssr` é gerado pelo build da interface.
+            entries.retain(|name| !(relative == std::path::Path::new("bootstrap") && name == "ssr"));
             for entry in entries { collect(root, &relative.join(entry), files, size)?; }
         } else if meta.is_file() {
             *size = size.saturating_add(meta.len());
@@ -189,8 +220,14 @@ fn operation_snapshot(app: &AppHandle, path: &std::path::Path, seed: bool) -> Re
         .find(path).cloned().ok_or_else(|| ToolError::new("not_found", "Projeto não cadastrado."))?;
     let mut files = Vec::new();
     let mut size = 0;
-    for name in [".env", ".php-version", "artisan", "composer.json", "composer.lock", "config", "routes", "database/migrations", "database/seeders"] {
-        collect(path, std::path::Path::new(name), &mut files, &mut size)?;
+    let names = match larafim_core::projects::compiled_kind(path) {
+        None => [".env", ".php-version", "artisan", "composer.json", "composer.lock", "config", "routes", "database/migrations", "database/seeders"]
+            .map(String::from).to_vec(),
+        // O comando compila e roda o projeto: a prévia vale para todo o código dele.
+        Some(_) => compiled_sources(path)?,
+    };
+    for name in names {
+        collect(path, std::path::Path::new(&name), &mut files, &mut size)?;
     }
     Ok(json!({ "config": config, "files": files, "seed": seed }))
 }
@@ -207,6 +244,7 @@ struct ConfirmMigrate { project_id: PathBuf, seed: bool, confirmation_token: Str
 
 async fn reverb_preview(app: AppHandle, args: Project) -> ToolResult {
     let path = registered_path(&app, &args.project_id)?;
+    php_only(&path)?;
     let guard = crate::project_env::lock(&path).await.map_err(error)?;
     let snapshot = operation_snapshot(&app, guard.path(), false)?;
     super::confirmations::preview(&app, "reverb_install", &target(&path), &snapshot,
@@ -284,6 +322,9 @@ async fn quick_action(app: AppHandle, project_id: &std::path::Path, tool: &str, 
 }
 
 async fn artisan_clear(app: AppHandle, args: ClearArgs) -> ToolResult {
+    if matches!(args.which, Cache::Optimize) {
+        php_only(&registered_path(&app, &args.project_id)?)?;
+    }
     let command = match args.which { Cache::Cache => "cache:clear", Cache::Optimize => "optimize:clear" };
     quick_action(app, &args.project_id, "artisan", command).await
 }

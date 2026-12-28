@@ -3,6 +3,38 @@
 As versões do Larafim e o que mudou em cada uma. O instalador de cada versão fica em
 [Releases](https://github.com/josevictoremiliano/larafim/releases).
 
+## v0.5.0
+
+### Laravel Go e Laravel Rust
+
+O Larafim agora trabalha com as versões do Laravel para Go e para Rust, que ainda estão em beta.
+
+- **Projetos no domínio local**, como os outros. Enquanto o programa compila, o navegador mostra a página
+  **Compilando…**, que recarrega sozinha.
+- **Novo Laravel cria projetos em PHP, Go ou Rust.** Em Go e Rust, ele roda o instalador oficial, cria o
+  banco no PostgreSQL, roda as migrations e põe o projeto na lista. Se faltar algo, diz o quê e abre a tela
+  certa das Configurações.
+- **Banco, Redis e comandos** pelo painel, com prévia e desfazer no `.env`. Fila, agendador e Reverb também.
+- **Rust:** a primeira compilação leva alguns minutos, e um projeto ocupa cerca de 2 GB.
+
+### Go e CLI do Laravel
+
+- **Tela nova em Configurações › Go e Rust:** instala, atualiza e remove o Go e a CLI do Laravel, baixados
+  das fontes oficiais e conferidos por SHA-256. Quem já tem o Go no PATH pode continuar com ele.
+- **Rust:** o Larafim só confere se ele e as ferramentas C++ da Microsoft estão instalados.
+- **Terminal:** com eles instalados, os atalhos ganham `go`, `gofmt` e `laravel`.
+
+### Assistentes de IA (MCP)
+
+- Novas funções para consultar, instalar e remover o Go e a CLI do Laravel. `laravel_create` também cria
+  projetos em Go e Rust.
+
+### Correções
+
+- **Novo Laravel com MariaDB:** o projeto abria com erro 500, porque as tabelas não eram criadas no
+  MariaDB. Agora o Larafim roda as migrations.
+- **Novo Laravel com Git:** a cópia `.env.larafim.bak`, que tem a chave do app, fica fora do repositório.
+
 ## v0.4.1
 
 ### Microsoft Store

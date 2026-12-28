@@ -15,7 +15,7 @@ O cliente inicia `larafim-mcp.exe` no Windows (na versão da Microsoft Store, `l
 
 Mantenha o Larafim aberto ou na bandeja para consultar o estado e executar as ferramentas da instância local. O servidor MCP encaminha as operações para o aplicativo, que gerencia os projetos e serviços. Com o aplicativo fechado, `projects_list` continua disponível pelo disco. Seu campo `online` indica a preferência salva.
 
-**Funções disponíveis** lista as ferramentas presentes nesta versão. Você pode buscar pelo nome ou filtrar entre consultas e operações que mudam o estado. Por exemplo, `laravel_kits` consulta os kits disponíveis, `laravel_create` e `node_create` iniciam a criação de um projeto Laravel ou Node, `services_list`, `service_start` e `service_stop` consultam e controlam serviços, e `docker_status`, `docker_up` e `docker_stop` cuidam do Docker Compose de um projeto. Use `task_get` com o identificador retornado para acompanhar uma operação demorada.
+**Funções disponíveis** lista as ferramentas presentes nesta versão. Você pode buscar pelo nome ou filtrar entre consultas e operações que mudam o estado. Por exemplo, `laravel_kits` consulta os kits disponíveis, `laravel_create` e `node_create` iniciam a criação de um projeto Laravel (em PHP, Go ou Rust, com `stack`) ou Node, `services_list`, `service_start` e `service_stop` consultam e controlam serviços, e `docker_status`, `docker_up` e `docker_stop` cuidam do Docker Compose de um projeto. Use `task_get` com o identificador retornado para acompanhar uma operação demorada.
 
 Quando uma ferramenta pedir uma prévia, revise o efeito antes de aplicar usando o token retornado. Use `ui_handoff` para abrir uma tela do Larafim. Conecte apenas clientes que você autoriza a consultar os projetos e controlar o ambiente local.
 
@@ -27,7 +27,7 @@ Quando uma ferramenta pedir uma prévia, revise o efeito antes de aplicar usando
 - Para configurar Redis nas filas, use `project_queue_redis_preview` e confirme com `project_queue_connection`, usando a mesma conexão e o mesmo projeto. Ao desvincular, o Larafim restaura os valores salvos quando houver uma cópia.
 - Para remover uma versão de MariaDB ou PostgreSQL ou desvincular o Redis global, use `service_remove_preview` e confirme com `service_remove`. Os dados permanecem.
 - Para esvaziar um log, use `log_clear_preview` e confirme com `log_clear`. Se o arquivo tiver mudado, gere uma nova prévia.
-- Para remover PHP ou Node, alterar o Xdebug ou editar o PATH do usuário, gere a prévia da operação e confirme com o token. A remoção de PHP inclui o `php.ini` das versões selecionadas.
+- Para remover PHP, Node, o Go ou a CLI do Laravel, alterar o Xdebug ou editar o PATH do usuário, gere a prévia da operação e confirme com o token. A remoção de PHP inclui o `php.ini` das versões selecionadas.
 - Para atualizar, use `app_update_check` e `app_update_install_preview`. A prévia mostra a versão e as tarefas em execução. Depois de confirmar, `app_update_install` inicia a atualização e avisa que o aplicativo vai reiniciar. Reconecte o cliente depois que o Larafim reabrir.
 
 A integração está em desenvolvimento. Para ações que ainda não aparecem em **Funções disponíveis**, use a interface.

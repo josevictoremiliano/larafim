@@ -19,7 +19,8 @@ Os riscos que ele trata:
 ### O que o Larafim não protege
 
 - **Código dos seus projetos.** Ligar um projeto roda o PHP dele e o comando do Node que o
-  `package.json` define (`npm run dev`), e workers rodam `php artisan`. Isso é o objetivo do app, então
+  `package.json` define (`npm run dev`), e workers rodam `php artisan`. Projetos Laravel Go e Rust
+  também são compilados, o que executa código das dependências. Isso é o objetivo do app, então
   só ligue projetos em que você confia, como faria com `npm install` ou `php artisan serve`.
 - **Outros programas do seu usuário.** Um programa malicioso rodando como você já tem os mesmos
   acessos que o Larafim.
@@ -37,16 +38,21 @@ Código: [`download.rs`](../crates/larafim-runtimes/src/download.rs),
 [`larafim-runtimes`](../crates/larafim-runtimes/src).
 
 - **Só fontes oficiais, só `https://`.** Todo download precisa começar num destes hosts:
-  `downloads.php.net`, `windows.php.net`, `nodejs.org`, `downloads.mariadb.org`, `github.com`,
+  `downloads.php.net`, `windows.php.net`, `nodejs.org`, `go.dev`, `downloads.mariadb.org`, `github.com`,
   `getcomposer.org`, `curl.se`, `xdebug.org`. Um catálogo adulterado não consegue apontar para outro
   servidor (nem com truques como `github.com@evil.com`).
 - **SHA-256 obrigatório.** O hash vem da fonte oficial (catálogo do PHP, `SHASUMS256.txt` do Node, API
-  da MariaDB, campo `digest` do GitHub) ou fica fixo no código (Adminer e Redis nativo). O arquivo é
+  do Go e da MariaDB, campo `digest` do GitHub) ou fica fixo no código (Adminer e Redis nativo). O arquivo é
   gravado como `.part` e só vira "pronto" depois de conferido. O pacote MSYS2 de
   `github.com/redis-windows/redis-windows` tem versão, URL e SHA-256 fixados no código.
 - **Versões viram nomes de pasta só se forem seguras.** Versões e tags lidas dos catálogos passam por
   `is_safe_component`: nada de `..`, `/`, `\`, `:`, nomes reservados do Windows ou caracteres
   estranhos. Isso importa porque reinstalar uma versão apaga a pasta antiga.
+- **Go e CLI do Laravel.** A versão só passa se tiver apenas números e pontos, e a URL é montada pelo
+  Larafim: do catálogo vem só o SHA-256. A CLI vem de `laravel/cli-releases`, o repositório que o
+  instalador oficial usa. Se o `go.mod` pedir um Go mais novo, quem baixa é o próprio Go, com a
+  verificação dele. Em **Novo Laravel**, a CLI conferida baixa o projeto inicial e as dependências por
+  conta própria, como o Composer faz no PHP. Uma versão antiga sai do lugar inteira ou não sai, nunca apagada pela metade.
 - **Extração segura de zip.** Mesmo com o hash certo, o zip é tratado como hostil:
   - nenhum arquivo sai da pasta de destino (`../`, caminho absoluto, letra de unidade);
   - nada de `:` (fluxos alternativos do NTFS), nomes reservados (`CON`, `NUL`…), ponto ou espaço no
@@ -116,7 +122,8 @@ Código: [`resolve.rs`](../crates/larafim-server/src/resolve.rs),
 [`gateway.rs`](../crates/larafim-server/src/gateway.rs).
 
 - Escuta só em `127.0.0.1`. Domínios desconhecidos recebem uma página de "não encontrado", o que
-  bloqueia *DNS rebinding* contra os projetos.
+  bloqueia *DNS rebinding* contra os projetos. Projetos Laravel Go e Rust recebem o `Host` do navegador,
+  mas só depois dessa checagem, e escutam só em `127.0.0.1`.
 - O caminho da URL é decodificado e cada pedaço é checado. São recusados:
   - `..`, `\`, `:`, byte nulo e caracteres de controle;
   - arquivos ocultos (`.env`, `.git`), exceto `.well-known`;
@@ -181,7 +188,9 @@ Código: [`app_update.rs`](../crates/larafim-runtimes/src/app_update.rs),
 - A maioria dos programas é iniciada com argumentos separados, sem passar por um shell. Passam pelo
   `cmd.exe` só os processos supervisionados: o comando do Node do projeto, os workers, o Mailpit, o
   RustFS, o `composer create-project` e os geradores do **Novo projeto Node**. Fora o comando do Node, que é do próprio projeto, todos são
-  textos fixos montados pelo Larafim, com caminhos entre aspas. O nome do projeto no
+  textos fixos montados pelo Larafim, com caminhos entre aspas. Nos workers de projetos Laravel Rust, o nome do
+  programa vem do `cargo metadata` e só passa se for um nome de arquivo simples, sem `"`, `%` ou `!` no
+  caminho. O nome do projeto no
   `create-project` só aceita letras, números, `-` e `_`, e o pacote vem de uma lista fixa no código
   (`LARAVEL_KITS`). A nova tentativa automática e as etapas extras (Git, Pest, Boost) também são texto
   fixo e rodam na pasta que o próprio Larafim acabou de criar. O único valor de fora nelas é o branch
@@ -267,11 +276,17 @@ escolher a pasta dos executáveis do cliente de banco.
 | Domínios e sufixo | `hosts::tests::host_validation`, `config::tests::rejects_bad_tld` |
 | Só fontes oficiais | `download::tests::only_official_sources`, `refuses_before_connecting` |
 | Zips maliciosos | `archive::tests::refuses_path_traversal`, `refuses_symlinks`, `refuses_zip_bomb`, `refuses_too_many_entries`, `refuses_garbage` |
+| Nome de projeto novo no `cmd.exe`, inclusive lido como opção (`--php`) | `tools::tests::hostile_names_never_reach_the_shell` |
+| Catálogos do Go e da CLI do Laravel adulterados | `toolchain::tests::tampered_go_catalog_is_refused`, `cli_url_never_comes_from_the_answer` |
 | Catálogos adulterados | `mariadb::tests::tampered_catalog_is_ignored`, `php::catalog::tests::picks_nts_x64_sorted_and_rejects_unsafe_paths`, `postgres::tests::skips_without_digest`, `redis::tests::tampered_release_is_refused` |
 | Ações rápidas (artisan/composer) | `artisan::tests::hostile_commands_are_refused_or_stay_literal`, `composer_is_a_closed_list` |
 | Filas e WSL na linha de comando | `safety::tests::queue_names`, `wsl_distros`, `queues::tests::hostile_names_never_become_arguments`, `redis::tests::hostile_wsl_names_are_dropped`, `config::tests::redis_config_is_validated` |
 | Caminhos no servidor local | `resolve::tests::protections`, `windows_name_tricks` |
 | XSS nas páginas do gateway | `pages::tests::request_data_is_escaped` |
+| `Host` repassado só de domínios cadastrados | `proxy::tests::compiled_app_keeps_host_and_shows_compiling_page` |
+| `go.mod` e `Cargo.toml` de fora | `projects::tests::laravel_go_and_rust_reject_lookalikes` |
+| `cargo metadata` na linha de comando | `compiled::tests::hostile_metadata_never_reaches_the_command_line` |
+| Senha em `DATABASE_URL`/`REDIS_URL` | `compiled::tests::password_stays_inside_the_url`, `preview_never_shows_the_password` |
 | CA restrita ao domínio local | `tls::tests::ca_issues_only_inside_tld` |
 | Nomes de banco | `mariadb::tests::names_and_ini` |
 | Release adulterada no aviso de versão | `app_update::tests::refuses_tampered_release` |

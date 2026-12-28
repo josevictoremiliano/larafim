@@ -51,6 +51,9 @@ projetos sem instalar outro. O Larafim **detecta** servidores nas portas 3306 a 
 
 ## Banco do projeto e o `.env`
 
+> Projetos Laravel Go e Rust usam `DATABASE_URL` e `REDIS_URL` no lugar de `DB_*` e `REDIS_HOST`, sem
+> extensões do PHP nem Predis. Veja [Laravel Go e Rust](laravel-go-e-rust.md#banco-de-dados).
+
 No painel do projeto, em **Serviços › Banco de dados**, escolha SQLite, MariaDB, MariaDB próprio,
 PostgreSQL ou uma conexão existente. O Larafim:
 

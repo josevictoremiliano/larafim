@@ -164,6 +164,7 @@ pub fn save_project(app: AppHandle, state: State<'_, AppState>, config: ProjectC
         config.queues = existing.map(|p| p.queues.clone()).unwrap_or_default();
         config.queue_connection = existing.and_then(|p| p.queue_connection.clone());
         config.queue_redis_env = existing.and_then(|p| p.queue_redis_env.clone());
+        config.redis_db = existing.and_then(|p| p.redis_db);
         config.docker = existing.and_then(|p| p.docker.clone());
         // A interface ainda não edita aliases: preserve os do projects.toml.
         if config.aliases.is_empty() {
@@ -222,6 +223,7 @@ pub(crate) fn remove_checked(
     // Projeto fora da lista não pode deixar processos (Vite, filas, Reverb) para trás.
     tauri::Manager::state::<crate::server::ServerState>(app).dev.stop(&crate::server::dev_key(&path));
     crate::tools::stop_workers(app, &path);
+    crate::compiled::forget(app, &path);
     crate::server::after_change(app, false);
     Ok(data)
 }
@@ -269,7 +271,7 @@ pub fn inspect_folder(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Fo
             aliases: Vec::new(),
             php: None,
             docroot: d.docroot.clone(),
-            node: d.kind == larafim_core::ProjectKind::Node && d.node_command.is_some(),
+            node: d.kind.has_app_server() && d.node_command.is_some(),
             node_command: d.node_command.clone(),
             node_version: None,
             database: None,
@@ -282,6 +284,7 @@ pub fn inspect_folder(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Fo
             queues: Vec::new(),
             queue_connection: None,
             queue_redis_env: None,
+            redis_db: None,
             docker: None,
             online: false,
         },

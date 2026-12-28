@@ -1,6 +1,6 @@
 <script lang="ts">
   import { plural, t } from "../lib/i18n.svelte";
-  import { api, kindLabel, onEvent, projectUrl } from "../lib/api";
+  import { api, kindLabel, onEvent, projectUrl, usesPhp } from "../lib/api";
   import { updates, type UpdateStatus } from "../lib/updates";
   import { pickFolder } from "../lib/folders";
   import Glyph from "../lib/Glyph.svelte";
@@ -339,9 +339,9 @@
                   {#if p.status === "new"}<span class="tag new">{t("Novo")}</span>{/if}
                   {#if p.status === "missing"}<span class="tag missing">{t("Pasta não encontrada")}</span>{/if}
                 </span>
-                <span class="cell">{kindLabel[p.kind]}{p.kind !== "node" && p.has_node ? " + Node" : ""}</span>
+                <span class="cell">{kindLabel[p.kind]}{usesPhp(p.kind) && p.has_node ? " + Node" : ""}</span>
                 <span class="cell" title={p.php_pin ? t("Versão fixada") : t("Pedida pelo projeto")}>
-                  {p.kind === "node" ? "—" : (p.php_pin ?? p.php_request ?? "auto")}
+                  {usesPhp(p.kind) ? (p.php_pin ?? p.php_request ?? "auto") : "—"}
                 </span>
                 <span class="cell url">{projectUrl(app.config, p.domain)}</span>
               </div>

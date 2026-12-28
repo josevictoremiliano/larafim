@@ -93,9 +93,22 @@ pub fn node_starting(name: &str) -> String {
     )
 }
 
+/// Laravel Go/Rust sem responder: compilando, ou parado num erro de compilação.
+/// `reload` só para GET: recarregar um POST pediria para reenviar o formulário.
+pub fn compiling(name: &str, reload: bool) -> String {
+    page(
+        &t!("Compilando…"),
+        &t!(
+            "O projeto <strong>{name}</strong> está compilando. A primeira vez pode levar alguns minutos. Se demorar, veja a saída do comando no painel do projeto no Larafim: pode haver um erro no código.",
+            name = escape(name)
+        ),
+        if reload { "<script>setTimeout(()=>location.reload(),1500)</script>" } else { "" },
+    )
+}
+
 pub fn proxy_error(port: u16, detail: &str) -> String {
     page(
-        &t!("Servidor do Node não respondeu"),
+        &t!("O servidor do projeto não respondeu"),
         &t!("O Larafim não conseguiu falar com o servidor de desenvolvimento na porta {port}.", port = port),
         &format!("<pre>{}</pre>", escape(detail)),
     )
@@ -127,6 +140,7 @@ mod tests {
             super::offline(evil),
             super::no_php(evil),
             super::node_starting(evil),
+            super::compiling(evil, true),
             super::proxy_error(3000, evil),
         ] {
             assert!(!html.contains("<script>alert"), "{html}");
